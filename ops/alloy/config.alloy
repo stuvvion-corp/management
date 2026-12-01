@@ -1,0 +1,40 @@
+// Alloy: (1) recibe trazas OTLP de las apps y las envía a Tempo; (2) lee los logs JSON de los contenedores y los envía a Loki
+// redactando secretos comunes antes de guardarlos.
+
+otelcol.receiver.otlp "default" {
+  http { endpoint = "0.0.0.0:4318" }
+  grpc { endpoint = "0.0.0.0:4317" }
+  output { traces = [otelcol.exporter.otlp.tempo.input] }
+}
+
+otelcol.exporter.otlp "tempo" {
+  client {
+    endpoint = "tempo:4317"
+    tls { insecure = true }
+  }
+}
+
+local.file_match "containers" {
+  path_targets = [{ "__path__" = "/var/lib/docker/containers/*/*-json.log", "job" = "docker" }]
+}
+
+loki.source.file "containers" {
+  targets    = local.file_match.containers.targets
+  forward_to = [loki.process.clean.receiver]
+}
+
+loki.process "clean" {
+  stage.json { expressions = { line = "log", stream = "stream" } }
+  stage.output { source = "line" }
+  stage.labels { values = { stream = "" } }
+  // Redacción defensiva: cabeceras de autorización, contraseñas, secretos y tokens en claro.
+  stage.replace {
+    expression = "(?i)(authorization|password|passwd|secret|api[_-]?key|token)([\"'=: ]+)([^\\s\",}]+)"
+    replace    = "${1}${2}[REDACTED]"
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint { url = "http://loki:3100/loki/api/v1/push" }
+}

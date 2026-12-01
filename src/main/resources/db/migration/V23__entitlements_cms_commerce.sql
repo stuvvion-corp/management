@@ -1,0 +1,23 @@
+-- Catálogo de entitlements para las dos apps INDEPENDIENTES: StuvGraph (cms.*, app_key `stuvgraph`) y StuvCommerce (ecommerce.*, app_key `stuvcommerce`),
+-- más los límites transversales de plataforma. Sustituye a las tablas `plans.entitlements` del CMS (la fuente de verdad de planes es Management).
+INSERT INTO plans.entitlement_definition (key, value_type, description, unit, failure_policy) VALUES
+    ('cms.team_members.max',           'INT_LIMIT', 'Maximum number of team members per organization',      'count', 'FAIL_CLOSED'),
+    ('cms.environments.max',           'INT_LIMIT', 'Maximum number of environments',                       'count', 'FAIL_CLOSED'),
+    ('cms.projects.max',               'INT_LIMIT', 'Maximum number of projects (teams) per organization',  'count', 'FAIL_CLOSED'),
+    ('cms.webhooks.max',               'INT_LIMIT', 'Maximum number of webhooks',                           'count', 'FAIL_CLOSED'),
+    ('cms.api_keys.max',               'INT_LIMIT', 'Maximum number of API keys',                           'count', 'FAIL_CLOSED'),
+    ('api.requests.rps',               'INT_LIMIT', 'API requests per second per project',                  'requests/second', 'FAIL_OPEN'),
+    ('api.requests.hard_cap',          'BOOLEAN',   'Reject requests above the monthly quota (no overage)', 'flag',  'FAIL_CLOSED'),
+    ('storage.upload_mb',              'INT_LIMIT', 'Maximum upload size in MB',                            'MB',    'FAIL_CLOSED'),
+    ('observability.log_retention_days','INT_LIMIT','Log retention in days',                                'days',  'FAIL_CLOSED'),
+    ('observability.projects.max',     'INT_LIMIT', 'Maximum number of connected observability projects',   'count', 'FAIL_CLOSED'),
+    ('observability.alerts.max',       'INT_LIMIT', 'Maximum number of alert rules',                        'count', 'FAIL_CLOSED'),
+    ('module.multilanguage',           'BOOLEAN',   'Module: multi-language content',                       'flag',  'FAIL_CLOSED'),
+    ('module.environments',            'BOOLEAN',   'Module: environments',                                 'flag',  'FAIL_CLOSED'),
+    ('module.analytics',               'BOOLEAN',   'Module: analytics',                                    'flag',  'FAIL_CLOSED'),
+    ('module.workflows',               'BOOLEAN',   'Module: content workflows',                            'flag',  'FAIL_CLOSED'),
+    ('module.ai_insights',             'BOOLEAN',   'Module: AI content insights',                          'flag',  'FAIL_CLOSED'),
+    ('module.audit_log',               'BOOLEAN',   'Module: audit log',                                    'flag',  'FAIL_CLOSED'),
+    ('module.sso',                     'BOOLEAN',   'Module: SSO / SAML',                                   'flag',  'FAIL_CLOSED'),
+    ('module.cms',                     'BOOLEAN',   'Module: StuvGraph content (CMS)',                      'flag',  'FAIL_CLOSED'),
+    ('module.ecommerce',               'BOOLEAN',   'Module: StuvCommerce storefront',                      'flag',  'FAIL_CLOSED');

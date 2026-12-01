@@ -1,0 +1,12 @@
+# Alta disponibilidad a nivel de aplicación (un solo host): 2 réplicas de Management detrás de Caddy.
+# Uso:  docker compose -f docker-compose.prod.yml -f docker-compose.ha.yml up -d
+# Las tareas programadas se coordinan con el candado distribuido (ops.scheduler_lock): corren en UNA réplica por ciclo.
+# IMPORTANTE: protege contra fallos de proceso/despliegues sin corte, NO contra la caída del host ni de PostgreSQL/Redis
+# (ver docs/HIGH_AVAILABILITY.md para esos componentes).
+services:
+  management:
+    deploy:
+      replicas: 2
+      update_config: { order: start-first, parallelism: 1 }
+      restart_policy: { condition: any }
+    # Sin container_name ni puertos publicados: Caddy los alcanza por DNS (management:8080) y balancea.

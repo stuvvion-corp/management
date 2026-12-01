@@ -1,0 +1,136 @@
+package org.stuvvion.management
+
+import io.r2dbc.spi.ConnectionFactories
+import java.time.Instant
+import java.util.UUID
+import kotlin.test.assertContentEquals
+import kotlin.test.assertFails
+import kotlinx.coroutines.test.runTest
+import org.flywaydb.core.Flyway
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestInstance
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.r2dbc.core.awaitOne
+import org.springframework.r2dbc.core.awaitRowsUpdated
+import org.stuvvion.management.organizations.adapter.output.persistence.R2dbcOrganizationRepository
+import org.stuvvion.management.organizations.application.query.ListOrganizationsQuery
+import org.stuvvion.management.organizations.application.query.OrganizationCursor
+import org.stuvvion.management.organizations.domain.model.Organization
+import org.stuvvion.management.organizations.domain.model.OrganizationStatus
+import org.stuvvion.management.organizations.domain.model.Slug
+import org.stuvvion.management.shared.domain.exception.ConflictException
+import org.stuvvion.management.shared.domain.exception.InvalidInputException
+import org.testcontainers.postgresql.PostgreSQLContainer // [VERIFICAR] Testcontainers 2.x; en 1.x: org.testcontainers.containers.PostgreSQLContainer
+
+@Tag("integration")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class PostgresIntegrationTest {
+
+    private val pg = PostgreSQLContainer("postgres:17-alpine")
+    private lateinit var db: DatabaseClient
+    private lateinit var repo: R2dbcOrganizationRepository
+
+    @BeforeAll
+    fun start() {
+        pg.start()
+        Flyway.configure().dataSource(pg.jdbcUrl, pg.username, pg.password).load().migrate()
+        val cf = ConnectionFactories.get(
+            "r2dbc:postgresql://${pg.username}:${pg.password}@${pg.host}:${pg.firstMappedPort}/${pg.databaseName}",
+        )
+        db = DatabaseClient.create(cf)
+        repo = R2dbcOrganizationRepository(db)
+    }
+
+    @AfterAll
+    fun stop() = pg.stop()
+
+    @BeforeEach
+    fun clean() = runTest { db.sql(DELETE_ALL).fetch().awaitRowsUpdated() }
+
+    private fun org(slug: String, name: String = "Org $slug", at: Instant = BASE) =
+        Organization.create(UUID.randomUUID(), Slug.of(slug), name, at)
+
+    @Test
+    fun `A SQL injection payload is saved as text and the table continues to exist`() = runTest {
+        val payload = "'; DROP TABLE organizations.organization; --"
+        val saved = repo.insert(org("evil-corp", payload))
+
+        assertEquals(payload, repo.findById(saved.id)?.name)
+        val tables = db.sql(TABLE_EXISTS).map { row, _ -> row.get("c", Long::class.javaObjectType)!! }.awaitOne()
+        assertEquals(1L, tables)
+    }
+
+    @Test
+    fun `A malicious slug is rejected before reaching the database`() {
+        assertThrows(InvalidInputException::class.java) { Slug.of("a'; DROP TABLE x; --") }
+    }
+
+    @Test
+    fun `A duplicate slug translates to a ConflictException`() = runTest {
+        repo.insert(org("acme"))
+        val failure = runCatching { repo.insert(org("acme")) }.exceptionOrNull()
+        assertTrue(failure is ConflictException, "expected ConflictException, got $failure")
+    }
+
+    @Test
+    fun `keyset pagination visits every row without duplicates or gaps, even with tied created_at`() = runTest {
+
+        val all = (0 until 4).map { repo.insert(org("org-distinct-$it", at = BASE.plusSeconds(it.toLong()))) } +
+                (0 until 6).map { repo.insert(org("org-tied-$it", at = BASE.plusSeconds(100))) }
+
+        val seen = mutableListOf<Organization>()
+        var cursor: OrganizationCursor? = null
+        do {
+            val page = repo.list(ListOrganizationsQuery(status = null, cursor = cursor, limit = 3))
+            seen += page
+            cursor = page.lastOrNull()?.let { OrganizationCursor(it.createdAt, it.id) }
+        } while (page.size == 3)
+
+        assertEquals(all.size, seen.size)
+        assertEquals(all.map { it.id }.toSet(), seen.map { it.id }.toSet())
+
+        val expectedOrder = all.sortedWith(
+            compareByDescending<Organization> { it.createdAt }.thenByDescending { it.id.toString() },
+        )
+        assertContentEquals(expectedOrder.map { it.id }, seen.map { it.id })
+    }
+
+    @Test
+    fun `filtering by status combined with keyset`() = runTest {
+        repo.insert(org("active-one", at = BASE))
+        val suspended = repo.insert(org("susp-one", at = BASE.plusSeconds(1)))
+        repo.updateStatus(suspended.id, OrganizationStatus.SUSPENDED, expectedVersion = 0, now = BASE.plusSeconds(2))
+
+        val page = repo.list(ListOrganizationsQuery(OrganizationStatus.SUSPENDED, cursor = null, limit = 10))
+        assertEquals(listOf(suspended.id), page.map { it.id })
+    }
+
+    @Test
+    fun `audit_event is insert only`() = runTest {
+        val id = UUID.randomUUID()
+        db.sql(INSERT_AUDIT).bind("id", id).fetch().awaitRowsUpdated()
+
+        assertFails { db.sql(UPDATE_AUDIT).bind("id", id).fetch().awaitRowsUpdated() }
+        assertFails { db.sql(DELETE_AUDIT).bind("id", id).fetch().awaitRowsUpdated() }
+    }
+
+    private companion object {
+        val BASE: Instant = Instant.parse("2026-01-01T00:00:00Z")
+        const val DELETE_ALL = "DELETE FROM organizations.organization"
+        const val TABLE_EXISTS =
+            "SELECT count(*) AS c FROM information_schema.tables " +
+                    "WHERE table_schema = 'organizations' AND table_name = 'organization'"
+        const val INSERT_AUDIT =
+            "INSERT INTO audit.audit_event (id, occurred_at, actor_id, actor_type, action, target_type, outcome) " +
+                    "VALUES (:id, now(), 'test', 'SYSTEM', 'test.action', 'test', 'SUCCESS')"
+        const val UPDATE_AUDIT = "UPDATE audit.audit_event SET action = 'tampered' WHERE id = :id"
+        const val DELETE_AUDIT = "DELETE FROM audit.audit_event WHERE id = :id"
+    }
+}

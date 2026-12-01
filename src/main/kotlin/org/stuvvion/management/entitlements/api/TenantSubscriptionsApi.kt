@@ -1,0 +1,20 @@
+package org.stuvvion.management.entitlements.api
+
+import java.util.UUID
+import org.stuvvion.management.entitlements.api.model.TenantSubscriptionView
+
+/** Operaciones de suscripción que puede hacer el propio cliente (panel de autoservicio). Una suscripción viva por organización y aplicación. */
+interface TenantSubscriptionsApi {
+    /** Suscripciones VIVAS (no canceladas) de la organización, una por aplicación. */
+    suspend fun listLive(organizationId: UUID): List<TenantSubscriptionView>
+
+    suspend fun findLive(organizationId: UUID, appKey: String): TenantSubscriptionView?
+
+    /**
+     * Contrata un plan publicado visible para la organización. Si el plan es de pago se inicia con [trialDays] de prueba;
+     * si es gratuito (importe 0) no hay prueba. Falla si el plan no pertenece a [appKey] o ya hay una suscripción viva para esa app.
+     */
+    suspend fun subscribe(
+        organizationId: UUID, appKey: String, planVersionId: UUID, trialDays: Int, actorId: String, correlationId: String?,
+    ): TenantSubscriptionView
+}

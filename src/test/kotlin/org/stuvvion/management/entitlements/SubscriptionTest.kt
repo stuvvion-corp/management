@@ -1,0 +1,79 @@
+package org.stuvvion.management.entitlements
+
+import java.time.Instant
+import java.util.UUID
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import org.stuvvion.management.entitlements.domain.model.PeriodUnit
+import org.stuvvion.management.entitlements.domain.model.Subscription
+import org.stuvvion.management.entitlements.domain.model.SubscriptionStatus
+import org.stuvvion.management.shared.domain.exception.ConflictException
+import org.stuvvion.management.shared.domain.exception.InvalidInputException
+
+class SubscriptionTest {
+    private val now = Instant.parse("2026-01-01T00:00:00Z")
+    private fun sub(trial: Int = 0, period: PeriodUnit? = PeriodUnit.MONTH) =
+        Subscription.start(UUID.randomUUID(), UUID.randomUUID(), "cms", UUID.randomUUID(), period, trial, "admin", now)
+
+    @Test
+    fun `starts as TRIAL with trial days and as ACTIVE without them`() {
+        assertEquals(SubscriptionStatus.TRIAL, sub(14).status)
+        assertEquals(SubscriptionStatus.ACTIVE, sub(0).status)
+    }
+
+    @Test
+    fun `rejects trial days out of range`() {
+        assertThrows(InvalidInputException::class.java) { sub(91) }
+    }
+
+    @Test
+    fun `suspends and reactivates`() {
+        val s = sub().suspended("unpaid", "admin", now).subscription
+        assertEquals(SubscriptionStatus.SUSPENDED, s.status)
+        assertThrows(ConflictException::class.java) { s.changedNow(UUID.randomUUID(), "admin", now) }
+        assertEquals(SubscriptionStatus.ACTIVE, s.reactivated("admin", now).subscription.status)
+    }
+
+    @Test
+    fun `cannot reactivate a subscription that is not suspended`() {
+        assertThrows(ConflictException::class.java) { sub().reactivated("admin", now) }
+    }
+
+    @Test
+    fun `rejects a blank reason`() {
+        assertThrows(InvalidInputException::class.java) { sub().suspended("  ", "admin", now) }
+    }
+
+    @Test
+    fun `scheduled cancellation takes effect at period end`() {
+        val s = sub().cancellationScheduled("admin", now).subscription
+        val end = s.periodEnd!!
+        assertEquals(SubscriptionStatus.ACTIVE, s.effectiveStatus(now))
+        assertEquals(SubscriptionStatus.CANCELED, s.effectiveStatus(end))
+        assertNull(s.periodEnded(PeriodUnit.MONTH, "job", now))
+        assertEquals(SubscriptionStatus.CANCELED, s.periodEnded(PeriodUnit.MONTH, "job", end)!!.subscription.status)
+    }
+
+    @Test
+    fun `scheduled plan change is applied when the period closes`() {
+        val next = UUID.randomUUID()
+        val s = sub().planChangeScheduled(next, "admin", now).subscription
+        assertNotNull(s.pendingPlanVersionId)
+        assertEquals(next, s.periodEnded(PeriodUnit.MONTH, "job", s.periodEnd!!)!!.subscription.planVersionId)
+    }
+
+    @Test
+    fun `expired trial is reported as PAST_DUE`() {
+        val s = sub(7)
+        assertEquals(SubscriptionStatus.PAST_DUE, s.effectiveStatus(s.trialEnd!!))
+    }
+
+    @Test
+    fun `changing to the same plan version fails`() {
+        val s = sub()
+        assertThrows(InvalidInputException::class.java) { s.changedNow(s.planVersionId, "admin", now) }
+    }
+}

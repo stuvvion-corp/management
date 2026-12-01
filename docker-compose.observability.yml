@@ -1,0 +1,42 @@
+# Backend de trazas y logs. Uso:  docker compose -f docker-compose.prod.yml -f docker-compose.observability.yml up -d
+# Tempo (trazas) + Loki (logs) + Alloy (recolector). Se consultan desde Grafana (datasources Tempo y Loki ya provisionados).
+# Management exporta trazas a Alloy: OTEL_TRACES_ENDPOINT=http://alloy:4318/v1/traces
+services:
+  tempo:
+    restart: unless-stopped
+    image: grafana/tempo:2.8.2
+    command: ["-config.file=/etc/tempo.yml"]
+    volumes:
+      - ./ops/tempo/tempo.yml:/etc/tempo.yml:ro
+      - tempodata:/var/tempo
+    networks: [monitoring]
+
+  loki:
+    restart: unless-stopped
+    image: grafana/loki:3.5.5
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./ops/loki/loki.yml:/etc/loki/loki.yml:ro
+      - lokidata:/loki
+    networks: [monitoring]
+
+  alloy:
+    restart: unless-stopped
+    image: grafana/alloy:v1.10.2
+    command: ["run", "--server.http.listen-addr=0.0.0.0:12345", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./ops/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    depends_on: [tempo, loki]
+    networks: [monitoring, backend]
+
+  management:
+    environment:
+      OTEL_TRACES_ENDPOINT: http://alloy:4318/v1/traces
+
+  grafana:
+    depends_on: [tempo, loki]
+
+volumes:
+  tempodata: {}
+  lokidata: {}

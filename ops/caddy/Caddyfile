@@ -1,0 +1,46 @@
+{
+	email {$ACME_EMAIL}
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+}
+
+{$API_HOST} {
+	import security_headers
+	encode zstd gzip
+	request_body {
+		max_size 1MB
+	}
+	# Only the health status is public; metrics and other actuator data remain internal.
+	@health path /actuator/health /actuator/health/*
+	handle @health {
+		reverse_proxy management:8080 {
+			lb_policy least_conn
+			health_uri /actuator/health/readiness
+			health_interval 5s
+			lb_try_duration 3s
+		}
+	}
+	handle /actuator/* {
+		respond 404
+	}
+	handle {
+		reverse_proxy management:8080 {
+			lb_policy least_conn
+			health_uri /actuator/health/readiness
+			health_interval 5s
+			lb_try_duration 3s
+		}
+	}
+}
+
+{$GRAFANA_HOST} {
+	import security_headers
+	reverse_proxy grafana:3000
+}

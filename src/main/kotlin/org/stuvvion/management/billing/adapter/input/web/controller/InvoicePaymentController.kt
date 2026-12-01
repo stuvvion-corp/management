@@ -1,0 +1,28 @@
+package org.stuvvion.management.billing.adapter.input.web.controller
+
+import jakarta.validation.Valid
+import java.util.UUID
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.security.oauth2.jwt.Jwt
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RestController
+import org.stuvvion.management.billing.adapter.input.web.dto.request.InvoiceCheckoutRequest
+import org.stuvvion.management.billing.adapter.input.web.dto.response.InvoiceCheckoutResponse
+import org.stuvvion.management.billing.application.port.input.PayInvoiceOnline
+import org.stuvvion.management.billing.domain.model.BillingCaller
+import org.stuvvion.management.shared.adapter.input.web.TokenClaims
+
+/** Pago en línea de una factura por el propio tenant (la organización sale del token, y debe coincidir con la de la URL). */
+@RestController
+class InvoicePaymentController(private val pay: PayInvoiceOnline) {
+    @PostMapping("/api/v1/organizations/{id}/invoices/{invoiceId}/checkout")
+    suspend fun checkout(
+        @AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID, @PathVariable invoiceId: UUID,
+        @Valid @RequestBody(required = false) body: InvoiceCheckoutRequest?,
+    ): InvoiceCheckoutResponse {
+        val c = pay.checkout(BillingCaller.Tenant(TokenClaims.organizationId(jwt)), id, invoiceId, body?.payerEmail)
+        return InvoiceCheckoutResponse(c.paymentId, c.provider, c.checkoutUrl)
+    }
+}

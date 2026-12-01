@@ -1,0 +1,39 @@
+# Alertmanager (production): groups Prometheus alerts and sends them to Management,
+# which opens/updates incidents and sends push notifications.
+# Authentication: OAuth2 client_credentials against Management
+# (service account `stuvvion-alertmanager`, scope `incidents:ingest`). No secrets in URLs.
+# Secrets are written at container startup (see docker-compose.prod.yml):
+#   /tmp/am_secret      <- STUVVION_ALERTMANAGER_SECRET
+#   /tmp/smtp_password  <- RESEND_API_KEY
+global:
+  # Resend SMTP: the username is always "resend" and the password is the API key.
+  smtp_smarthost: smtp.resend.com:587
+  smtp_require_tls: true
+  # The sender domain must be verified in Resend.
+  smtp_from: "Stuvvion Alerts <alertas@stuvvion.com>"
+  smtp_auth_username: resend
+  smtp_auth_password_file: /tmp/smtp_password
+
+route:
+  receiver: management-incidents
+  group_by: [alertname, app]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: management-incidents
+    webhook_configs:
+      - url: http://management:8080/api/v1/incidents/alerts
+        send_resolved: true
+        max_alerts: 50
+        http_config:
+          oauth2:
+            client_id: stuvvion-alertmanager
+            client_secret_file: /tmp/am_secret
+            token_url: http://management:8080/api/v1/oauth/token
+    # Backup email: sent independently of the webhook, so it still arrives
+    # if push notifications or Management are down.
+    email_configs:
+      - to: devops@stuvvion.com
+        send_resolved: true

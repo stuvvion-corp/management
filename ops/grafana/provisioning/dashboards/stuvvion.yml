@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: stuvvion
+    folder: STUVVION
+    type: file
+    allowUiUpdates: false
+    options: { path: /var/lib/grafana/dashboards }

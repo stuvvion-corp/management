@@ -1,0 +1,45 @@
+groups:
+  - name: management
+    rules:
+      - alert: ManagementDown
+        expr: up{job="management"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations: { summary: "Management API is not responding" }
+      - alert: HighErrorRate
+        expr: sum(rate(http_server_requests_seconds_count{job="management",status=~"5.."}[5m])) / sum(rate(http_server_requests_seconds_count{job="management"}[5m])) > 0.02
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "More than 2% of 5xx responses over 5 minutes" }
+      - alert: HighLatencyP95
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{job="management"}[5m]))) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "p95 latency > 1s for 10 minutes" }
+      - alert: RateLimitingActive
+        expr: sum(rate(http_server_requests_seconds_count{job="management",status="429"}[5m])) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Clients being rate-limited (429) in a sustained manner" }
+      - alert: JvmHeapHigh
+        expr: sum(jvm_memory_used_bytes{job="management",area="heap"}) / sum(jvm_memory_max_bytes{job="management",area="heap"}) > 0.9
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Heap JVM > 90%" }
+  - name: dependencies
+    rules:
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations: { summary: "PostgreSQL is not responding" }
+      - alert: PostgresConnectionsHigh
+        expr: sum(pg_stat_activity_count) / max(pg_settings_max_connections) > 0.8
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "PostgreSQL connections > 80%" }
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations: { summary: "Redis is down: the API continues to work (fail-open) but without cache or shared rate limiting" }

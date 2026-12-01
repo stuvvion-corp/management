@@ -1,0 +1,161 @@
+package org.stuvvion.management.config
+
+import org.stuvvion.management.shared.application.DistributedLock
+import java.time.Clock
+import java.time.Duration
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.web.reactive.function.client.WebClient
+import org.stuvvion.management.approvals.api.ApprovalApi
+import org.stuvvion.management.audit.api.AuditRecorder
+import org.stuvvion.management.billing.adapter.output.persistence.R2dbcBillingRepository
+import org.stuvvion.management.billing.application.service.InvoiceCheckoutService
+import org.stuvvion.management.billing.application.service.InvoicePaymentSettlement
+import org.stuvvion.management.integrations.adapter.output.persistence.R2dbcInstallEventStore
+import org.stuvvion.management.integrations.adapter.output.persistence.R2dbcInstallRepository
+import org.stuvvion.management.integrations.application.service.IntegrationPaymentSettlement
+import org.stuvvion.management.payments.adapter.input.scheduler.PaymentNotificationRetryScheduler
+import org.stuvvion.management.payments.adapter.input.scheduler.PaymentReconciliationScheduler
+import org.stuvvion.management.payments.adapter.output.nuvei.NuveiCheckoutGateway
+import org.stuvvion.management.payments.adapter.output.nuvei.NuveiConfig
+import org.stuvvion.management.payments.adapter.output.nuvei.NuveiHash
+import org.stuvvion.management.payments.adapter.output.nuvei.NuveiWebhookParser
+import org.stuvvion.management.payments.adapter.output.persistence.R2dbcPaymentRepository
+import org.stuvvion.management.payments.adapter.output.persistence.R2dbcSettlementPaymentLookup
+import org.stuvvion.management.payments.adapter.output.persistence.R2dbcSettlementRunRepository
+import org.stuvvion.management.payments.application.port.input.ReconcileSettlements
+import org.stuvvion.management.payments.application.service.SettlementReconciliationService
+import org.stuvvion.management.payments.adapter.output.persistence.R2dbcRefundRepository
+import org.stuvvion.management.payments.adapter.output.stripe.StripeCheckoutGateway
+import org.stuvvion.management.payments.adapter.output.stripe.StripeHttp
+import org.stuvvion.management.payments.adapter.output.stripe.StripePaymentStatusGateway
+import org.stuvvion.management.payments.adapter.output.stripe.StripeRefundGateway
+import org.stuvvion.management.payments.adapter.output.stripe.StripeWebhookParser
+import org.stuvvion.management.payments.api.PaymentSettlementListener
+import org.stuvvion.management.payments.application.port.output.CheckoutGateway
+import org.stuvvion.management.payments.application.port.output.PaymentStatusGateway
+import org.stuvvion.management.payments.application.port.output.RefundGateway
+import org.stuvvion.management.payments.application.port.output.WebhookParser
+import org.stuvvion.management.payments.application.service.PaymentProviders
+import org.stuvvion.management.payments.application.service.PaymentQueryService
+import org.stuvvion.management.payments.application.service.PaymentReconciliationService
+import org.stuvvion.management.payments.application.service.PaymentRefundService
+import org.stuvvion.management.payments.application.service.PaymentService
+import org.stuvvion.management.payments.application.service.ReturnUrls
+import org.stuvvion.management.payments.domain.model.PaymentProvider
+import org.stuvvion.management.shared.application.port.output.TransactionRunner
+
+/**
+ * Cobros en línea. management.payments.enabled=false (por defecto): sin proveedores; las integraciones de pago quedan PENDING_PAYMENT
+ * hasta confirmación manual. Con enabled=true cada proveedor habilitado exige sus credenciales (falla el arranque si faltan).
+ */
+@Configuration
+class PaymentsWiringConfig {
+
+    @Bean
+    fun integrationPaymentSettlement(db: DatabaseClient, audit: AuditRecorder, tx: TransactionRunner, clock: Clock): PaymentSettlementListener =
+        IntegrationPaymentSettlement(R2dbcInstallRepository(db), R2dbcInstallEventStore(db), audit, tx, clock)
+
+    @Bean
+    fun invoicePaymentSettlement(db: DatabaseClient, audit: AuditRecorder, tx: TransactionRunner, clock: Clock): PaymentSettlementListener =
+        InvoicePaymentSettlement(R2dbcBillingRepository(db), audit, tx, clock)
+
+    @Bean
+    fun paymentProviders(
+        clock: Clock,
+        @Value("\${management.payments.enabled:false}") enabled: Boolean,
+        @Value("\${management.payments.default-provider:STRIPE}") defaultProvider: String,
+        @Value("\${management.payments.success-url:}") successUrl: String,
+        @Value("\${management.payments.cancel-url:}") cancelUrl: String,
+        @Value("\${management.payments.stripe.enabled:false}") stripeEnabled: Boolean,
+        @Value("\${management.payments.stripe.secret-key:}") stripeKey: String,
+        @Value("\${management.payments.stripe.webhook-secret:}") stripeWebhookSecret: String,
+        @Value("\${management.payments.stripe.base-url:https://api.stripe.com}") stripeBaseUrl: String,
+        @Value("\${management.payments.stripe.api-version:}") stripeApiVersion: String,
+        @Value("\${management.payments.stripe.tolerance:PT5M}") tolerance: Duration,
+        @Value("\${management.payments.nuvei.enabled:false}") nuveiEnabled: Boolean,
+        @Value("\${management.payments.nuvei.merchant-id:}") nuveiMerchantId: String,
+        @Value("\${management.payments.nuvei.merchant-site-id:}") nuveiSiteId: String,
+        @Value("\${management.payments.nuvei.secret-key:}") nuveiSecret: String,
+        @Value("\${management.payments.nuvei.payment-page-url:https://ppp-test.nuvei.com/ppp/purchase.do}") nuveiPageUrl: String,
+        @Value("\${management.payments.nuvei.notify-url:}") nuveiNotifyUrl: String,
+        @Value("\${management.payments.nuvei.default-country:EC}") nuveiCountry: String,
+        @Value("\${management.payments.nuvei.fallback-email:}") nuveiFallbackEmail: String,
+        @Value("\${management.payments.nuvei.hash:SHA-256}") nuveiHash: String,
+        @Value("\${management.payments.nuvei.checksum-include-item-names:true}") nuveiItemNames: Boolean,
+    ): PaymentProviders {
+        val gateways = mutableListOf<CheckoutGateway>()
+        val parsers = mutableListOf<WebhookParser>()
+        val refundGateways = mutableListOf<RefundGateway>()
+        val statusGateways = mutableListOf<PaymentStatusGateway>()
+        if (enabled) {
+            check(successUrl.isNotBlank() && cancelUrl.isNotBlank()) { "management.payments.success-url and cancel-url are required" }
+            if (stripeEnabled) {
+                check(stripeKey.isNotBlank() && stripeWebhookSecret.isNotBlank()) { "stripe secret-key and webhook-secret are required" }
+                val web = WebClient.builder().baseUrl(stripeBaseUrl.trimEnd('/')).build()
+                gateways += StripeCheckoutGateway(web, stripeKey, stripeApiVersion.ifBlank { null })
+                val http = StripeHttp(web, stripeKey, stripeApiVersion.ifBlank { null })
+                refundGateways += StripeRefundGateway(http)
+                statusGateways += StripePaymentStatusGateway(http)
+                parsers += StripeWebhookParser(stripeWebhookSecret, tolerance.seconds, clock)
+            }
+            if (nuveiEnabled) {
+                check(nuveiMerchantId.isNotBlank() && nuveiSiteId.isNotBlank() && nuveiSecret.isNotBlank() && nuveiNotifyUrl.isNotBlank()) {
+                    "nuvei merchant-id, merchant-site-id, secret-key and notify-url are required"
+                }
+                val hash = NuveiHash(nuveiHash)
+                gateways += NuveiCheckoutGateway(NuveiConfig(nuveiMerchantId, nuveiSiteId, nuveiSecret, nuveiPageUrl, nuveiNotifyUrl, nuveiCountry,
+                    nuveiFallbackEmail.ifBlank { null }, hash, nuveiItemNames))
+                parsers += NuveiWebhookParser(nuveiSecret, hash)
+            }
+        }
+        val default = gateways.map { it.provider }.let { enabledProviders ->
+            PaymentProvider.entries.firstOrNull { it.name.equals(defaultProvider, true) }?.takeIf { it in enabledProviders } ?: enabledProviders.firstOrNull()
+        }
+        return PaymentProviders(gateways, parsers, refundGateways, statusGateways, default)
+    }
+
+    @Bean
+    fun paymentService(
+        db: DatabaseClient, providers: PaymentProviders, listeners: List<PaymentSettlementListener>, audit: AuditRecorder, tx: TransactionRunner, clock: Clock,
+        @Value("\${management.payments.success-url:}") successUrl: String,
+        @Value("\${management.payments.cancel-url:}") cancelUrl: String,
+        @Value("\${management.payments.checkout-ttl:PT1H}") ttl: Duration,
+    ): PaymentService = PaymentService(R2dbcPaymentRepository(db), providers.checkout, providers.parsers, listeners, providers.defaultProvider,
+        ReturnUrls(successUrl, cancelUrl), ttl.coerceIn(MIN_TTL, MAX_TTL), audit, tx, clock)
+
+    @Bean
+    fun paymentRefundService(db: DatabaseClient, providers: PaymentProviders, approvals: ApprovalApi, audit: AuditRecorder, tx: TransactionRunner, clock: Clock) =
+        PaymentRefundService(R2dbcPaymentRepository(db), R2dbcRefundRepository(db), providers.refunds, approvals, audit, tx, clock)
+
+    @Bean
+    fun paymentQueryService(db: DatabaseClient) = PaymentQueryService(R2dbcPaymentRepository(db), R2dbcRefundRepository(db))
+
+    @Bean
+    fun paymentReconciliationService(
+        db: DatabaseClient, providers: PaymentProviders, payments: PaymentService, refunds: PaymentRefundService, clock: Clock,
+        @Value("\${management.payments.reconcile-after:PT15M}") staleAfter: Duration,
+    ) = PaymentReconciliationService(R2dbcPaymentRepository(db), R2dbcRefundRepository(db), providers.status, providers.refunds, payments, refunds, staleAfter, clock)
+
+    @Bean
+    @ConditionalOnProperty(name = ["management.payments.enabled"], havingValue = "true")
+    fun paymentReconciliationScheduler(service: PaymentReconciliationService, lock: DistributedLock) = PaymentReconciliationScheduler(service, lock)
+
+    @Bean
+    @ConditionalOnProperty(name = ["management.payments.enabled"], havingValue = "true")
+    fun paymentNotificationRetryScheduler(service: PaymentService, lock: DistributedLock) = PaymentNotificationRetryScheduler(service, lock)
+
+    @Bean fun invoiceCheckoutService(db: DatabaseClient, payments: PaymentService) = InvoiceCheckoutService(R2dbcBillingRepository(db), payments)
+
+    private companion object {
+        val MIN_TTL: Duration = Duration.ofMinutes(30) // mínimo de Stripe para expires_at
+        val MAX_TTL: Duration = Duration.ofHours(24)
+    }
+
+    @Bean
+    fun settlementReconciliationService(db: DatabaseClient, audit: AuditRecorder, tx: TransactionRunner, clock: Clock): ReconcileSettlements =
+        SettlementReconciliationService(R2dbcSettlementPaymentLookup(db), R2dbcSettlementRunRepository(db), audit, tx, clock)
+}

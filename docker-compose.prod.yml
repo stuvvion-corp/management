@@ -1,0 +1,210 @@
+# PRODUCTION. Usage:
+#   cp .env.example .env
+#   docker compose -f docker-compose.prod.yml --env-file .env up -d --build
+# Only Caddy exposes ports (80/443).
+# Services talk over internal networks; outbound access is granted only where needed.
+
+name: stuvvion-management
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+services:
+  postgres:
+    <<: *hardening
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME:-management}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_SUPERUSER_PASSWORD:?}
+      DB_MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD:?}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?}
+      DB_READONLY_PASSWORD: ${DB_READONLY_PASSWORD:?}
+    command: ["postgres", "-c", "max_connections=200", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "log_min_duration_statement=500", "-c", "password_encryption=scram-sha-256"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./ops/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ${DB_NAME:-management}"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    <<: *hardening
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?}", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes: [redisdata:/data]
+    networks: [backend]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASSWORD ping | grep PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  management:
+    <<: *hardening
+    build: .
+    image: stuvvion/management:${APP_VERSION:-1.0.0}
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      APP_ENV: ${APP_ENV:-prod}
+      DB_HOST: postgres
+      DB_NAME: ${DB_NAME:-management}
+      DB_USER: management_app
+      DB_PASSWORD: ${DB_APP_PASSWORD}
+      DB_MIGRATOR_USER: management_migrator
+      DB_MIGRATOR_PASSWORD: ${DB_MIGRATOR_PASSWORD}
+      CACHE_PROVIDER: redis
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      JWT_AUDIENCE: stuvvion-management
+      OPENAPI_ENABLED: ${OPENAPI_ENABLED:-false}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+      METRICS_PASSWORD: ${METRICS_PASSWORD:?}
+      TRACING_SAMPLING: ${TRACING_SAMPLING:-0.1}
+      PUSH_PROVIDER: ${PUSH_PROVIDER:-log}
+      FCM_SERVICE_ACCOUNT_FILE: /run/secrets/fcm-service-account.json
+      PAYMENTS_ENABLED: ${PAYMENTS_ENABLED:-false}
+      PAYMENTS_DEFAULT_PROVIDER: ${PAYMENTS_DEFAULT_PROVIDER:-STRIPE}
+      PAYMENTS_SUCCESS_URL: ${PAYMENTS_SUCCESS_URL:-}
+      PAYMENTS_CANCEL_URL: ${PAYMENTS_CANCEL_URL:-}
+      STRIPE_ENABLED: ${STRIPE_ENABLED:-false}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      NUVEI_ENABLED: ${NUVEI_ENABLED:-false}
+      NUVEI_MERCHANT_ID: ${NUVEI_MERCHANT_ID:-}
+      NUVEI_MERCHANT_SITE_ID: ${NUVEI_MERCHANT_SITE_ID:-}
+      NUVEI_SECRET_KEY: ${NUVEI_SECRET_KEY:-}
+      # The default below is the Nuvei TEST page: override it before enabling Nuvei
+      NUVEI_PAYMENT_PAGE_URL: ${NUVEI_PAYMENT_PAGE_URL:-https://ppp-test.nuvei.com/ppp/purchase.do}
+      NUVEI_NOTIFY_URL: ${NUVEI_NOTIFY_URL:-}
+      NUVEI_DEFAULT_COUNTRY: ${NUVEI_DEFAULT_COUNTRY:-EC}
+      NUVEI_FALLBACK_EMAIL: ${NUVEI_FALLBACK_EMAIL:-}
+      NUVEI_HASH: ${NUVEI_HASH:-SHA-256}
+      NUVEI_CHECKSUM_INCLUDE_ITEM_NAMES: ${NUVEI_CHECKSUM_INCLUDE_ITEM_NAMES:-true}
+      IMPERSONATION_REQUIRE_APPROVAL: ${IMPERSONATION_REQUIRE_APPROVAL:-true}
+      IMPERSONATION_PROTECTED_SUBJECTS: ${IMPERSONATION_PROTECTED_SUBJECTS:-}
+      # Built-in administrator authentication (required in production)
+      ADMIN_JWT_PRIVATE_KEY: ${ADMIN_JWT_PRIVATE_KEY:?}
+      ADMIN_MFA_ENCRYPTION_KEY: ${ADMIN_MFA_ENCRYPTION_KEY:?}
+      ADMIN_APP_URL: ${ADMIN_APP_URL:?}
+      # Outbound email through Resend SMTP (the sender domain must be verified)
+      ADMIN_MAIL_FROM: ${SMTP_FROM:-no-reply@stuvvion.com}
+      SMTP_HOST: smtp.resend.com
+      SMTP_PORT: "587"
+      SMTP_USER: resend
+      SMTP_PASSWORD: ${RESEND_API_KEY:?RESEND_API_KEY is required}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    # Firebase service account (only if PUSH_PROVIDER=fcm): place it in ./secrets/fcm-service-account.json
+    volumes:
+      - ./secrets:/run/secrets:ro
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: ["ALL"]
+    deploy:
+      resources:
+        limits: { memory: 1g }
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    networks: [backend, edge]
+
+  caddy:
+    <<: *hardening
+    image: caddy:2-alpine
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:?}
+      API_HOST: ${API_HOST:?}
+      GRAFANA_HOST: ${GRAFANA_HOST:?}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./ops/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [management, grafana]
+    networks: [edge]
+
+  prometheus:
+    <<: *hardening
+    image: prom/prometheus:v3.5.0
+    entrypoint: ["/bin/sh", "-c", "printf '%s' \"$$METRICS_PASSWORD\" > /tmp/metrics_password && exec /bin/prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=30d"]
+    environment:
+      METRICS_PASSWORD: ${METRICS_PASSWORD:?}
+    volumes:
+      - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - promdata:/prometheus
+    networks: [backend, monitoring]
+
+  alertmanager:
+    <<: *hardening
+    image: prom/alertmanager:v0.28.1
+    # Secrets are written to owner-only files read by alertmanager.yml
+    entrypoint: ["/bin/sh", "-c", "umask 077 && printf '%s' \"$$ALERTMANAGER_CLIENT_SECRET\" > /tmp/am_secret && printf '%s' \"$$RESEND_API_KEY\" > /tmp/smtp_password && exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager"]
+    environment:
+      ALERTMANAGER_CLIENT_SECRET: ${STUVVION_ALERTMANAGER_SECRET:?}
+      RESEND_API_KEY: ${RESEND_API_KEY:?RESEND_API_KEY is required}
+    volumes:
+      - ./ops/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanagerdata:/alertmanager
+    # "egress" is required to reach smtp.resend.com
+    networks: [backend, monitoring, egress]
+
+  grafana:
+    <<: *hardening
+    image: grafana/grafana:12.2.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
+      GF_SERVER_ROOT_URL: https://${GRAFANA_HOST}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - ./ops/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafanadata:/var/lib/grafana
+    networks: [monitoring, edge]
+
+  postgres-exporter:
+    <<: *hardening
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    environment:
+      DATA_SOURCE_NAME: postgresql://management_readonly:${DB_READONLY_PASSWORD}@postgres:5432/${DB_NAME:-management}?sslmode=disable
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+
+  redis-exporter:
+    <<: *hardening
+    image: oliver006/redis_exporter:v1.77.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    depends_on:
+      redis: { condition: service_healthy }
+    networks: [backend]
+
+networks:
+  edge: {}
+  egress: {}
+  backend: { internal: true }
+  monitoring: { internal: true }
+
+volumes:
+  pgdata:
+  redisdata:
+  promdata:
+  alertmanagerdata:
+  grafanadata:
+  caddy_data:
+  caddy_config:
