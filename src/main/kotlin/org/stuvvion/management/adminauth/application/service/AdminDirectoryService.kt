@@ -45,6 +45,7 @@ class AdminDirectoryService(
         if (!EMAIL.matches(email) || email.length > 254) throw InvalidInputException("invalid email")
         val name = command.displayName.trim().also { if (it.length !in 1..100) throw InvalidInputException("displayName must be 1-100 characters") }
         validateRoles(command.roles)
+        requireSuperAdminToChange(actor, emptySet(), command.roles)
         val (user, token) = tx.inTransaction {
             if (users.findByEmail(email) != null) throw ConflictException("an administrator with that email already exists")
             val now = clock.instant()
@@ -63,7 +64,9 @@ class AdminDirectoryService(
         val why = requireReason(reason)
         validateRoles(roles)
         val target = load(targetId)
+        requireSuperAdminToChange(actor, target.roles, roles)
         if ("platform-admin" in target.roles && "platform-admin" !in roles) guardLastAdmin(actor, target, "demote")
+        if (AdminRoles.SUPERADMIN in target.roles && AdminRoles.SUPERADMIN !in roles) guardLastSuperAdmin(target, "demote")
         val updated = target.copy(roles = roles, updatedAt = clock.instant())
         users.update(updated)
         sessions.revokeAll(targetId, null, "roles_changed", clock.instant()) // el JWT lleva los roles: se fuerza reemisión
@@ -74,7 +77,7 @@ class AdminDirectoryService(
     override suspend fun setEnabled(actor: Actor, targetId: UUID, enabled: Boolean, reason: String, client: ClientInfo): AdminUser = tx.inTransaction {
         val why = requireReason(reason)
         val target = load(targetId)
-        if (!enabled) guardLastAdmin(actor, target, "disable")
+        if (!enabled) { guardLastAdmin(actor, target, "disable"); if (AdminRoles.SUPERADMIN in target.roles) guardLastSuperAdmin(target, "disable") }
         val now = clock.instant()
         val updated = target.copy(enabled = enabled, updatedAt = now)
         users.update(updated)
@@ -122,6 +125,18 @@ class AdminDirectoryService(
         if (target.id.toString() == actor.id) throw ForbiddenOperationException("you cannot $verb yourself")
         if ("platform-admin" in target.roles && target.enabled && users.countActiveWithRole("platform-admin") <= 1)
             throw ForbiddenOperationException("cannot $verb the last active platform-admin")
+    }
+
+    /** Only a super admin may grant or remove the super-admin role. */
+    private suspend fun requireSuperAdminToChange(actor: Actor, before: Set<String>, after: Set<String>) {
+        val touches = (AdminRoles.SUPERADMIN in before) != (AdminRoles.SUPERADMIN in after)
+        if (!touches) return
+        val me = runCatching { UUID.fromString(actor.id) }.getOrNull()?.let { users.findById(it) }
+        if (me == null || AdminRoles.SUPERADMIN !in me.roles) throw ForbiddenOperationException("only a super admin can change the super-admin role")
+    }
+
+    private suspend fun guardLastSuperAdmin(target: AdminUser, verb: String) {
+        if (target.enabled && users.countActiveWithRole(AdminRoles.SUPERADMIN) <= 1) throw ForbiddenOperationException("cannot $verb the last active super admin")
     }
 
     private fun validateRoles(roles: Set<String>) {

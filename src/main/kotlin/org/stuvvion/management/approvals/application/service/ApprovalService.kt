@@ -40,13 +40,14 @@ class ApprovalService(
 
     override suspend fun request(command: RequestApprovalCommand, actor: Actor, correlationId: String?): ApprovalRequest {
         val now = now()
-        val approval = ApprovalRequest.create(
+        val created = ApprovalRequest.create(
             Uuid7.next(now), command.action, command.targetType, command.targetId, command.organizationId,
             actor.id, command.reason, command.ttlMinutes?.let { Duration.ofMinutes(it) }, now,
         )
+        val approval = if (command.selfApprove) created.selfApproved(now) else created
         return tx.inTransaction {
             val saved = repository.insert(approval)
-            record(saved, actor, "approval.request", correlationId)
+            record(saved, actor, if (command.selfApprove) "approval.self_approve" else "approval.request", correlationId)
             saved
         }
     }

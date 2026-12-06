@@ -1,6 +1,7 @@
 # PRODUCTION. Usage:
 #   cp .env.example .env
-#   docker compose -f docker-compose.prod.yml --env-file .env up -d --build
+#   ./ops/up.sh prod --build
+# (up.sh: key check -> postgres -> ops/db-sync.sh prod -> rest of the stack)
 # Only Caddy exposes ports (80/443).
 # Services talk over internal networks; outbound access is granted only where needed.
 
@@ -27,7 +28,9 @@ services:
     command: ["postgres", "-c", "max_connections=200", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "log_min_duration_statement=500", "-c", "password_encryption=scram-sha-256"]
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # First-init only (volume empty): creates roles. Idempotent re-sync is sync-roles.sh.
       - ./ops/postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./ops/postgres/sync-roles.sh:/sync-roles.sh:ro
     networks: [backend]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d ${DB_NAME:-management}"]
@@ -104,7 +107,14 @@ services:
       SMTP_PASSWORD: ${RESEND_API_KEY:?RESEND_API_KEY is required}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
-      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      # The app reads OTEL_TRACES_ENDPOINT (management.otlp.tracing.endpoint). Without a collector set TRACING_SAMPLING=0.
+      OTEL_TRACES_ENDPOINT: ${OTEL_TRACES_ENDPOINT:-http://localhost:4318/v1/traces}
+      # Customer-facing links and sender (defaults in the app point to localhost)
+      CUSTOMER_PORTAL_URL: ${CUSTOMER_PORTAL_URL:?CUSTOMER_PORTAL_URL is required (links in customer emails)}
+      TENANT_MAIL_FROM: ${TENANT_MAIL_FROM:-${SMTP_FROM:-no-reply@stuvvion.com}}
+      # App launch (SSO) URLs
+      TENANT_LAUNCH_STUVGRAPH_URL: ${TENANT_LAUNCH_STUVGRAPH_URL:-}
+      TENANT_LAUNCH_STUVCOMMERCE_URL: ${TENANT_LAUNCH_STUVCOMMERCE_URL:-}
     # Firebase service account (only if PUSH_PROVIDER=fcm): place it in ./secrets/fcm-service-account.json
     volumes:
       - ./secrets:/run/secrets:ro
@@ -126,6 +136,9 @@ services:
       ACME_EMAIL: ${ACME_EMAIL:?}
       API_HOST: ${API_HOST:?}
       GRAFANA_HOST: ${GRAFANA_HOST:?}
+      # Space-separated CIDRs. Default = open (dev). In production restrict Grafana to your admin IPs and, when payments are on, Nuvei's published ranges.
+      ADMIN_CIDRS: ${ADMIN_CIDRS:-0.0.0.0/0 ::/0}
+      NUVEI_WEBHOOK_CIDRS: ${NUVEI_WEBHOOK_CIDRS:-0.0.0.0/0 ::/0}
     ports: ["80:80", "443:443"]
     volumes:
       - ./ops/caddy/Caddyfile:/etc/caddy/Caddyfile:ro

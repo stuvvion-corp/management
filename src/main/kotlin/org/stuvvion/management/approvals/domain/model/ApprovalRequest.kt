@@ -38,6 +38,10 @@ data class ApprovalRequest(
         )
     }
 
+    /** Super admin shortcut: the requester is also the decider. Still single-use and bound to (action, target, requester). */
+    fun selfApproved(now: Instant): ApprovalRequest =
+        copy(status = ApprovalStatus.APPROVED, decidedBy = requestedBy, decidedAt = now, decisionNote = "self-approved by super admin", updatedAt = now)
+
     fun cancel(by: String, now: Instant): ApprovalRequest {
         if (status != ApprovalStatus.PENDING) throw ConflictException("approval is not pending")
         if (by != requestedBy) throw ForbiddenOperationException("only the requester can cancel")

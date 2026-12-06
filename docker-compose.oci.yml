@@ -1,0 +1,40 @@
+# OCI Always Free (A1.Flex 2 OCPU / 12 GB) overlay: memory limits, PostgreSQL tuning, registry image.
+# Usage: docker compose -f docker-compose.prod.yml -f docker-compose.oci.yml --env-file .env up -d --no-build
+# Add -f docker-compose.ha.yml for 2 replicas, -f docker-compose.observability.yml for Tempo/Loki/Alloy (measure memory first).
+services:
+  postgres:
+    command: ["postgres",
+              "-c", "max_connections=200",
+              "-c", "shared_preload_libraries=pg_stat_statements",
+              "-c", "log_min_duration_statement=500",
+              "-c", "password_encryption=scram-sha-256",
+              "-c", "shared_buffers=512MB",
+              "-c", "effective_cache_size=1536MB",
+              "-c", "work_mem=8MB",
+              "-c", "maintenance_work_mem=128MB"]
+    deploy: { resources: { limits: { memory: 2g } } }
+
+  redis:
+    deploy: { resources: { limits: { memory: 384m } } }
+
+  management:
+    # Image built and pushed by .github/workflows/release.yml (multi-arch). Do not build on the VM.
+    image: ${MANAGEMENT_IMAGE:?set MANAGEMENT_IMAGE, e.g. ghcr.io/<owner>/management}:${APP_VERSION:?set APP_VERSION, e.g. v1.0.0}
+    pull_policy: missing
+    # Spring drains for up to 30 s (spring.lifecycle.timeout-per-shutdown-phase); Docker's default 10 s would SIGKILL it.
+    stop_grace_period: 40s
+    environment:
+      JAVA_OPTS: "-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError -XX:+UseG1GC -Djava.security.egd=file:/dev/urandom"
+    deploy: { resources: { limits: { memory: 1536m } } }
+
+  caddy:
+    # Grafana must not be reachable from anywhere in production.
+    environment:
+      ADMIN_CIDRS: ${ADMIN_CIDRS:?set ADMIN_CIDRS (space-separated CIDRs allowed to reach Grafana)}
+    deploy: { resources: { limits: { memory: 128m } } }
+
+  prometheus:        { deploy: { resources: { limits: { memory: 768m } } } }
+  grafana:           { deploy: { resources: { limits: { memory: 384m } } } }
+  alertmanager:      { deploy: { resources: { limits: { memory: 64m } } } }
+  postgres-exporter: { deploy: { resources: { limits: { memory: 64m } } } }
+  redis-exporter:    { deploy: { resources: { limits: { memory: 64m } } } }

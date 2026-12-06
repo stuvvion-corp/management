@@ -5,7 +5,7 @@ Internal control plane of the STUVVION platform: governance, oversight, billing,
 **Kotlin 2.3 · Spring Boot 4.1.x · WebFlux · Coroutines · R2DBC · PostgreSQL 17 · Redis 7 · Flyway · JDK 25**
 
 > Internal tool. Not a product for end customers.
-> Status documented as of **November 22, 2026** · migrations **V1–V21**.
+> Status documented as of **December 5, 2026** · migrations **V1–V21**.
 
 ---
 
@@ -84,6 +84,7 @@ Internal control plane of the STUVVION platform: governance, oversight, billing,
 - Explicit authorization, deny by default.
 - Auditing restricted to inserts only.
 - One type per file, enforced by ArchUnit.
+- Database role credentials are reconciled with `.env` by an idempotent script on every start, never by hand.
 
 ---
 
@@ -183,9 +184,21 @@ src/
 │           ├── V1 … V21 (*.sql)
 │           └── afterMigrate__grants.sql
 └── test/kotlin/org/stuvvion/management/
-ops/                  # DB roles, Alertmanager, Prometheus, Grafana
-docs/                 # further documentation
+ops/
+├── postgres/
+│   ├── init/             # first-init only (empty volume): creates roles
+│   └── sync-roles.sh     # idempotent role/password/privilege sync + login check (runs inside the postgres container)
+├── db-sync.sh            # host wrapper: ops/db-sync.sh <dev|prod|ha> [sync|grants-check]
+├── up.sh                 # key check -> postgres -> db-sync -> rest of the stack [-> bootRun]
+├── db-roles.sql          # installs WITHOUT Docker only
+├── alertmanager/         # Alertmanager configuration
+├── prometheus/           # Prometheus configuration and alert rules
+├── grafana/              # provisioning and dashboards
+└── caddy/                # Caddyfile
+docs/                     # further documentation
 docker-compose.dev.yml · .prod.yml · .ha.yml · .observability.yml
+.env.example              # environment template (authoritative list of variables)
+fill-secrets.sh           # secret generation, rotation and template check
 ```
 
 ### 3.3. Internal structure of each context
@@ -520,6 +533,9 @@ ORDER BY child.relname;
 SELECT installed_rank, version, description, success, installed_on
 FROM public.flyway_schema_history
 ORDER BY installed_rank;
+
+-- Roles and login capability
+\du
 ```
 
 ---
@@ -546,9 +562,9 @@ Location: `src/main/resources/db/migration/`
 | V20 | Privacy / LOPDP: processing activities, requests, breaches, retention |
 | V21 | Reconciliation against provider settlement |
 
-`afterMigrate__grants.sql` is a callback that applies permissions after each migration.
+`afterMigrate__grants.sql` is a callback that applies table-level permissions after each migration. It runs with the migrator role (the owner of the objects), so it does not depend on `ALTER DEFAULT PRIVILEGES`. It must list every schema `management_app` needs; see [Development conventions](#20-development-conventions).
 
-**Verified:** V1–V6 on PostgreSQL 17.11. **Not yet run:** V7–V21.
+**Verified:** V1–V6 on PostgreSQL 17.11. **Not yet run:** V7–V21 (the first boot attempt on 2026-12-05 stopped before Flyway could connect, see [Troubleshooting](#17-troubleshooting)).
 
 ### Rules
 
@@ -587,9 +603,9 @@ JWT: validation of signature, `issuer`, expiration and `audience`. **Fail-closed
 |---|---|
 | `management_migrator` | Migrations and structural changes |
 | `management_app` | Application operations; no superuser and no `DELETE` on protected data |
-| read-only | Querying and exporters |
+| `management_readonly` | Querying and exporters (`pg_monitor`) |
 
-The `audit` schema is insert-only (permissions + triggers). Roles are defined in `ops/db-roles.sql`. Principles: separate DDL and DML, per-schema access, `statement_timeout`, no credentials shared between environments. **Effective permissions are verified in PostgreSQL**; a configuration file does not prove they are applied.
+The `audit` schema is insert-only (permissions + triggers). Roles are created at first volume initialization (`ops/postgres/init/`) and reconciled with `.env` on every start by `ops/db-sync.sh` ([Database role synchronization](#database-role-synchronization)). `ops/db-roles.sql` is only for installs without Docker. Principles: separate DDL and DML, per-schema access, `statement_timeout`, no credentials shared between environments. **Effective permissions are verified in PostgreSQL** (`./ops/db-sync.sh <env> grants-check`); a configuration file does not prove they are applied.
 
 ### 6.4. SQL injection prevention
 
@@ -754,6 +770,7 @@ Settlement reconciliation **reports, it does not correct**.
 - Docker and Docker Compose
 - Gradle Wrapper (included)
 - IntelliJ IDEA (recommended)
+- `openssl` (required by `fill-secrets.sh`)
 
 ### Development variables
 
@@ -774,20 +791,140 @@ STUVVION_STUVERP_SECRET=dev-secret
 STUVVION_CMS_SECRET=dev-secret
 ```
 
+> The block above is a minimal example. `.env.example` is the authoritative list of variables; a complete `.env` must contain every key of the template (verify with `./fill-secrets.sh --check`, see below). `DB_PASSWORD` must equal `DB_APP_PASSWORD` (same role).
+
 ### Relevant variables by area
 
 | Area | Variables |
 |---|---|
 | Identity | `JWT_AUDIENCE`, `CORS_ALLOWED_ORIGINS` |
+| Database | `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, `DB_SUPERUSER_USER`, `DB_SUPERUSER_PASSWORD`, `DB_MIGRATOR_USER`, `DB_MIGRATOR_PASSWORD`, `DB_APP_PASSWORD`, `DB_READONLY_PASSWORD` |
 | Cache | `CACHE_PROVIDER` (`caffeine` \| `redis`) |
 | Payments | `PAYMENTS_ENABLED` and Stripe and Nuvei credentials |
 | Push and impersonation | FCM credentials, impersonation keys |
 | Observability | `TRACING_SAMPLING`, `OTEL_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_ENDPOINT` |
 | API docs | `OPENAPI_ENABLED` |
+| Administrator auth | `ADMIN_JWT_PRIVATE_KEY`, `ADMIN_MFA_ENCRYPTION_KEY`, `ADMIN_APP_URL`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD`, `MANAGEMENT_SUPERADMIN_EMAIL` |
+| Mail | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USER`, `SMTP_PASSWORD`, `RESEND_API_KEY` |
+| Alerting | `STUVVION_ALERTMANAGER_SECRET`, `METRICS_PASSWORD` |
 
 The template without secrets is in `.env.example`.
 
-> Spring Boot does **not** load `.env` automatically. Export the variables in the shell or set them in the IntelliJ Run Configuration.
+> Spring Boot does **not** load `.env` automatically. Export the variables in the shell or set them in the IntelliJ Run Configuration. `ops/up.sh --run` does this for you.
+
+### Creating the `.env` from the template
+
+```bash
+cp .env.example .env
+chmod +x fill-secrets.sh ops/up.sh ops/db-sync.sh   # the executable bit is lost when extracting a zip
+./fill-secrets.sh --check       # compare .env keys against .env.example
+./fill-secrets.sh               # fill empty generable secrets
+```
+
+The template defaults to production (`APP_ENV=prod`). For development, change these values after copying:
+
+| Variable | Production | Development |
+|---|---|---|
+| `APP_ENV` | `prod` | `dev` |
+| `API_HOST` | `api.example.com` | `localhost` |
+| `GRAFANA_HOST` | `grafana.example.com` | `grafana.localhost` |
+| `OPENAPI_ENABLED` | `false` | `true` |
+| `TRACING_SAMPLING` | `0.1` | `1.0` |
+| `CORS_ALLOWED_ORIGINS` | `https://app.example.com` | `http://localhost:8081` |
+| `ADMIN_APP_URL` | `https://app.example.com` | `http://localhost:8081` |
+| `MANAGEMENT_SUPERADMIN_EMAIL` | optional | the bootstrap administrator email |
+
+### Secrets management (`fill-secrets.sh`)
+
+Generates, rotates and validates the secrets of an env file.
+
+```text
+./fill-secrets.sh [--check] [--rotate] [--rotate-mfa] [--no-sync] [--template FILE] [env-file]
+```
+
+| Option | Behavior |
+|---|---|
+| *(none)* | Fills **only empty** generable secrets; existing values are never overwritten |
+| `--check` | Compares the keys of the env file against the template and exits; changes nothing |
+| `--rotate` | Regenerates **every** generable secret except `ADMIN_MFA_ENCRYPTION_KEY` |
+| `--rotate-mfa` | Together with `--rotate`, also regenerates `ADMIN_MFA_ENCRYPTION_KEY` |
+| `--no-sync` | Do not run `ops/db-sync.sh` after generating or rotating `DB_*` secrets |
+| `--template FILE` | Template used by the key check (default `.env.example`) |
+| `env-file` | File to process (default `.env`) |
+
+```bash
+./fill-secrets.sh --check                          # .env vs .env.example
+./fill-secrets.sh                                  # fill empty secrets in .env
+./fill-secrets.sh --rotate                         # rotate everything except the MFA key (+ DB role sync)
+./fill-secrets.sh --rotate --rotate-mfa            # rotate everything, MFA key included
+./fill-secrets.sh .env.staging                     # process another file (no automatic DB sync)
+./fill-secrets.sh --check --template .env.example .env.staging
+```
+
+**Key check.** Runs before any change. A key present in the template and missing from the env file is an **error** (exit code 1, nothing is modified). Extra keys and duplicated keys are **warnings**. Only `KEY=` lines are compared; comments and ordering are ignored.
+
+**What it generates**
+
+| Variable | Method |
+|---|---|
+| `DB_SUPERUSER_PASSWORD`, `DB_MIGRATOR_PASSWORD`, `DB_READONLY_PASSWORD` | `openssl rand -hex 32` |
+| `REDIS_PASSWORD`, `METRICS_PASSWORD`, `GRAFANA_ADMIN_PASSWORD` | `openssl rand -hex 32` |
+| `BOOTSTRAP_ADMIN_PASSWORD`, `STUVVION_ALERTMANAGER_SECRET` | `openssl rand -hex 32` |
+| `DB_APP_PASSWORD` and `DB_PASSWORD` | One shared value (same role; they must match). In fill mode, the script aborts if both are set and differ |
+| `ADMIN_MFA_ENCRYPTION_KEY` | `openssl rand -base64 32` |
+| `ADMIN_JWT_PRIVATE_KEY` | RSA 2048 PKCS8, PEM header/footer stripped, single line |
+
+**What it never generates** (set manually): `SMTP_*`, `RESEND_API_KEY`, `STRIPE_*`, `NUVEI_*`, `FCM_SERVICE_ACCOUNT_FILE`, domains, `ACME_EMAIL`, `ADMIN_APP_URL`, `BOOTSTRAP_ADMIN_EMAIL`, `MANAGEMENT_SUPERADMIN_EMAIL`. With `--rotate`, it prints a `MANUAL:` reminder for each provider secret that is set.
+
+**Database sync.** When it generates or rotates any `DB_*` secret in `.env`, it runs `./ops/db-sync.sh <APP_ENV> sync` so the running database follows. If postgres is not running (or `--no-sync` / another env file is used) it prints a `MANUAL:` reminder instead.
+
+**Safeguards.** The file is written with `umask 077` and ends with `chmod 600`. No `sed -i` is used (GNU/BSD portable). The script fails if a key to write is not present in the env file.
+
+#### Database role synchronization
+
+PostgreSQL applies `POSTGRES_PASSWORD`, `DB_*_PASSWORD` and the init scripts **only when the data volume is first initialized**. Any later change to `.env` (including `fill-secrets.sh --rotate`) leaves the database roles with the old passwords, and Flyway fails at startup with `FATAL: password authentication failed for user "management_migrator"` (SQL State `28P01`).
+
+`ops/db-sync.sh` removes that class of failure. It runs `ops/postgres/sync-roles.sh` inside the postgres container, as superuser over the local socket (so it works even if the superuser password drifted), and on every run:
+
+1. Creates `management_migrator`, `management_app` and `management_readonly` if missing.
+2. Forces their passwords (and the superuser's) to the current `.env` values.
+3. Reapplies `CONNECT` on the database, `CREATE` on the database and on `public` for the migrator (PG15+), `pg_monitor`, and the `management_app` / `management_readonly` timeouts.
+4. Verifies login of each role over TCP with scram (the unix socket and loopback are `trust` and would pass with any password).
+5. Fails if `DB_PASSWORD` ≠ `DB_APP_PASSWORD` (same role; the API logs in with `DB_PASSWORD`).
+
+Table-level privileges are not handled here: they are applied by the Flyway callback `afterMigrate__grants.sql` after every migration.
+
+| Command | Effect |
+|---|---|
+| `./ops/up.sh dev [--observability] [--run]` | Start dev infra, sync roles, optionally `bootRun` |
+| `./ops/up.sh prod --build` | Production start with sync before the application |
+| `./ops/db-sync.sh <env> sync` | Sync and verify roles (idempotent, no data loss) |
+| `./ops/db-sync.sh <env> grants-check` | After Flyway: list schemas/tables `management_app` cannot read |
+
+`<env>` is `dev`, `prod` or `ha`. No manual `ALTER ROLE` or `down -v` is required.
+
+#### Rotation checklist
+
+Rotating the value in `.env` does not change what already exists in running services. Apply each change where the secret is actually consumed:
+
+| Secret | Additional action | Impact |
+|---|---|---|
+| `DB_*_PASSWORD` | `fill-secrets.sh --rotate` already runs `./ops/db-sync.sh <env> sync` if postgres is up; otherwise run it manually. Then restart Management (`./ops/up.sh <env>`). No `down -v`, no manual `ALTER ROLE` | Roles out of sync → API / Flyway cannot connect (until sync) |
+| `REDIS_PASSWORD` | Restart the Redis container (and exporters) | Cache and rate limit unavailable until restart (fail-open) |
+| `GRAFANA_ADMIN_PASSWORD` | Applies only on first start. With an existing volume: `docker compose exec grafana grafana cli admin reset-admin-password '<new>'` | None |
+| `METRICS_PASSWORD` | Restart Management and Prometheus | Prometheus scrape fails until both match |
+| `STUVVION_ALERTMANAGER_SECRET` | Restart Management and Alertmanager | Alert webhook rejected until both match |
+| `BOOTSTRAP_ADMIN_PASSWORD` | Used only if no platform-admin exists. Otherwise change the password through the reset flow or with the super admin | None if the admin already exists |
+| `ADMIN_JWT_PRIVATE_KEY` | Restart Management | Invalidates all issued administrator tokens; users must log in again |
+| `ADMIN_MFA_ENCRYPTION_KEY` | Rotate only if no administrator has 2FA enrolled, or re-enroll afterwards | **Existing TOTP secrets become unreadable** |
+| `RESEND_API_KEY`, `SMTP_PASSWORD` | Revoke the key in Resend, create a new one, set it in **both** variables | Mail not sent until updated |
+| `STRIPE_*`, `NUVEI_SECRET_KEY` | Rotate at the provider and paste the new value | Payments and webhooks fail until updated |
+
+Rules:
+- Use different values per environment; never copy a `.env` between dev and production.
+- Rotate dev first and validate startup before rotating production.
+- `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` are for the first start only; remove them afterwards.
+- A `.env` that has been pasted into chats, tickets or logs must be treated as compromised and rotated.
 
 ---
 
@@ -796,17 +933,28 @@ The template without secrets is in `.env.example`.
 ### 9.1. Infrastructure
 
 ```bash
-docker compose -f docker-compose.dev.yml --env-file .env up -d
+chmod +x ./ops/up.sh
+./ops/up.sh dev                    # postgres + redis, role sync
+./ops/up.sh dev --observability    # + Prometheus :9090, Grafana :3000, Alertmanager :9093
+```
 
-# With observability (Prometheus :9090, Grafana :3000)
+`ops/up.sh` validates `.env` against `.env.example`, starts postgres, runs `ops/db-sync.sh dev sync` and then starts the remaining services. Manual equivalent:
+
+```bash
+docker compose -f docker-compose.dev.yml --env-file .env up -d --wait postgres
+./ops/db-sync.sh dev
+docker compose -f docker-compose.dev.yml --env-file .env up -d
 docker compose -f docker-compose.dev.yml --env-file .env --profile observability up -d
 ```
+
+> A bare `docker compose up -d` skips the role sync. It works on a fresh volume, but after any `.env` change the roles drift (see [Troubleshooting](#17-troubleshooting)).
 
 | Service | Port |
 |---|---|
 | Management API | `8080` |
 | PostgreSQL 17 | `5433` (avoids conflicts with other projects on `5432`) |
 | Prometheus | `9090` (`observability` profile) |
+| Alertmanager | `9093` (`observability` profile) |
 | Grafana | `3000` (`observability` profile) |
 
 ```bash
@@ -818,16 +966,20 @@ docker compose -f docker-compose.dev.yml stop
 ### 9.2. Backend
 
 ```bash
-set -a
-source .env
-set +a
+./ops/up.sh dev --run                    # infra + role sync + ./gradlew bootRun
+```
 
+or, with the infrastructure already up:
+
+```bash
+set -a; source .env; set +a
 ./gradlew bootRun                        # dev profile, Caffeine cache
 CACHE_PROVIDER=redis ./gradlew bootRun   # try Redis
 ```
 
 ```bash
 curl -i http://localhost:8080/actuator/health   # {"status":"UP"}
+./ops/db-sync.sh dev grants-check               # after the first successful boot (V1–V21 applied)
 ```
 
 Stop with `Ctrl + C`. Endpoint availability depends on the effective Actuator and Security configuration.
@@ -928,6 +1080,7 @@ flowchart TD
 - **`docker-compose.observability.yml`** starts Tempo, Loki and Alloy; datasources are provisioned in Grafana.
 - **Alertmanager** is included in both compose files (`ops/alertmanager/`) and notifies the incidents module.
 - **Actuator:** expose only what is necessary and protect it according to the profile.
+- `postgres-exporter` connects as `management_readonly`; its password is kept in sync by `ops/db-sync.sh`.
 
 Details: [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md).
 
@@ -982,7 +1135,9 @@ flowchart TD
     class SPOF warn
 ```
 
-Two Management replicas behind Caddy; the PostgreSQL lock ensures each scheduled task runs only once. This protects against a process crash, **not** against a host or database failure. Guide: [docs/HIGH_AVAILABILITY.md](docs/HIGH_AVAILABILITY.md).
+Two Management replicas behind Caddy; the PostgreSQL lock ensures each scheduled task runs only once. This protects against a process crash, **not** against a host or database failure. Start it with `./ops/up.sh ha --build` so the role sync runs first. Guide: [docs/HIGH_AVAILABILITY.md](docs/HIGH_AVAILABILITY.md).
+
+> `ops/up.sh ha` and `ops/db-sync.sh ha` target `docker-compose.ha.yml` alone. If that file is an overlay of `docker-compose.prod.yml`, change the `ha)` case in both scripts to `-f docker-compose.prod.yml -f docker-compose.ha.yml`. If it defines its own `postgres` service, it needs the same `./ops/postgres/sync-roles.sh:/sync-roles.sh:ro` volume as the prod file.
 
 ---
 
@@ -990,8 +1145,21 @@ Two Management replicas behind Caddy; the PostgreSQL lock ensures each scheduled
 
 ```bash
 cp .env.example .env   # fill in ALL secrets and domains
-docker compose -f docker-compose.prod.yml --env-file .env up -d --build
+chmod +x fill-secrets.sh ops/up.sh ops/db-sync.sh
+./fill-secrets.sh      # generates the empty secrets (existing values are kept)
+./ops/up.sh prod --build   # key check -> postgres -> role sync -> full stack
+./ops/db-sync.sh prod grants-check
 ```
+
+Always start and update production through `ops/up.sh prod`. A bare `docker compose up -d` skips the role sync: after any secret change Management then crash-loops on Flyway with SQL State `28P01`.
+
+Before the first start:
+- Replace every `example.com` value and set the provider credentials (`SMTP_*`/`RESEND_API_KEY`, `STRIPE_*`, `NUVEI_*`) by hand: the script does not generate them.
+- Keep `APP_ENV=prod`, `OPENAPI_ENABLED=false` and `CORS_ALLOWED_ORIGINS` set to the exact `https` origins of the web client.
+- Production secrets must differ from development ones.
+- Back up `ADMIN_MFA_ENCRYPTION_KEY`; losing or changing it invalidates every enrolled TOTP secret.
+- After the first start, remove `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD`.
+- Rotation procedure: [Secrets management](#secrets-management-fill-secretssh).
 
 | Service | Notes |
 |---|---|
@@ -1010,22 +1178,22 @@ Variants: `docker-compose.ha.yml` (2 replicas) and `docker-compose.observability
 **WARNING: destructive. Deletes the `management` database and all its data. Development only. Not part of normal startup.**
 
 ```bash
-set -a
-source .env
-set +a
-
-docker compose -f docker-compose.dev.yml exec postgres sh -lc '
+docker compose -f docker-compose.dev.yml --env-file .env exec postgres sh -lc '
 psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 \
--c "DROP DATABASE IF EXISTS management WITH (FORCE)"
-
-psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 \
--c "CREATE DATABASE management OWNER management"
+  -c "DROP DATABASE IF EXISTS \"$POSTGRES_DB\" WITH (FORCE)" \
+  -c "CREATE DATABASE \"$POSTGRES_DB\""
 '
+
+# Roles are cluster-level and survive DROP DATABASE, but the database-level
+# GRANTs (CONNECT / CREATE) are lost and init scripts do NOT re-run: re-sync.
+./ops/db-sync.sh dev
 
 ./gradlew bootRun   # Flyway detects an empty database and runs V1–V21
 ```
 
-**Do not use `docker compose down -v` as a routine method**: it also deletes the persistent PostgreSQL volume.
+The database owner is the superuser (`management_superuser` in dev); there is no `management` role. `ops/db-sync.sh` does not touch data: use it for password/role drift, not for this procedure.
+
+**Do not use `docker compose down -v` as a routine method**: it also deletes the persistent PostgreSQL volume (after it, init scripts run again and the roles are recreated from `.env`).
 
 ---
 
@@ -1039,7 +1207,36 @@ find src/main/resources/db/migration -type f | sort
 grep -R -n -E 'CREATE SCHEMA|CREATE TABLE|CREATE TYPE|CREATE SEQUENCE' src/main/resources/db
 ```
 
-The diagnostic SQL queries (schemas, tables, partitions, `flyway_schema_history`) are in section 4.7.
+The diagnostic SQL queries (schemas, tables, partitions, `flyway_schema_history`, roles) are in section 4.7.
+
+### Database authentication and roles
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `FATAL: password authentication failed for user "management_migrator"` (SQL State `28P01`) at `flywayInitializer`; same for `management_app` / `management_readonly` | Role passwords are applied only at volume init; `.env` changed afterwards (rotation, regenerated secrets, volume created with other values) | `./ops/db-sync.sh dev sync` (or `prod`), then restart the API. Prevent it by starting via `./ops/up.sh` |
+| `FAIL login <role>` from `db-sync.sh` | Wrong password after sync or role cannot connect | Read the printed error; check `DB_PASSWORD == DB_APP_PASSWORD` and the `DB_*` values in `.env` |
+| `postgres is not running` from `db-sync.sh` | Container down | `./ops/up.sh <env>` |
+| `postgres` container was started before `sync-roles.sh` was mounted | Compose file updated without recreating the container | `docker compose -f docker-compose.<env>.yml --env-file .env up -d --force-recreate postgres` |
+| `permission denied for schema public` in Flyway | Migrator lacks `CREATE` on `public` (PG15+) | `./ops/db-sync.sh <env> sync` |
+| `permission denied for schema/table …` at runtime, after Flyway succeeded | A migration created a schema/table not covered by `afterMigrate__grants.sql` | `./ops/db-sync.sh <env> grants-check`, then extend the callback |
+| Prometheus shows `postgres-exporter` down after rotating | `management_readonly` password drifted | `./ops/db-sync.sh <env> sync`, restart the exporter |
+
+### `fill-secrets.sh` and `.env`
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `zsh: command not found: fill-secrets.sh` | The shell does not search the current directory | Run `./fill-secrets.sh` |
+| `zsh: no such file or directory: ./fill-secrets` | Missing `.sh` extension | Run `./fill-secrets.sh` |
+| `zsh: permission denied: ./fill-secrets.sh` | Executable bit lost (e.g. zip extraction) | `chmod +x fill-secrets.sh ops/up.sh ops/db-sync.sh`, or `bash fill-secrets.sh` |
+| `ERROR missing keys in .env: …` | `.env` lacks keys present in `.env.example` | Add the listed keys (empty values are fine), then rerun |
+| `WARN extra keys in .env` | Keys not in the template (e.g. legacy `STUVVION_*_SECRET`) | Remove them or add them to the template |
+| `WARN duplicated keys in .env` | Same key defined twice; the first occurrence wins in the script | Keep a single definition |
+| `DB_PASSWORD and DB_APP_PASSWORD differ; fix them manually` | Both belong to the same role and must match | Set the same value in both, or use `--rotate` |
+| `Key not in .env: <KEY>` | The script cannot write a key that does not exist in the file | Add `<KEY>=` to `.env` |
+| `MANUAL: run ./ops/db-sync.sh <env> sync once postgres is up` | `fill-secrets.sh` changed `DB_*` secrets but postgres was not running (or `--no-sync`) | Start postgres and run the command shown |
+| API cannot connect to PostgreSQL after rotating | Role passwords not synced | `./ops/db-sync.sh <env> sync` (see Database role synchronization) |
+| Administrators cannot log in after rotating | `ADMIN_JWT_PRIVATE_KEY` rotated (tokens invalidated) or `ADMIN_MFA_ENCRYPTION_KEY` rotated (TOTP unreadable) | Log in again; re-enroll 2FA if the MFA key changed |
+| Browser CORS errors in production | `CORS_ALLOWED_ORIGINS` still points to `http://localhost:8081` | Set the exact `https` origin of the web client |
 
 ---
 
@@ -1061,6 +1258,8 @@ The diagnostic SQL queries (schemas, tables, partitions, `flyway_schema_history`
 | Traces and logs | `docker-compose.observability.yml` (Tempo + Loki + Alloy), secret redaction |
 | Privacy (V20) | RoPA, data subject requests, breaches, retention-based purging. API `/api/v1/platform/privacy/**` |
 | Settlement reconciliation (V21) | `POST /api/v1/platform/payments/settlement-reconciliations` |
+| Secrets tooling | `fill-secrets.sh`: template key check, empty-secret fill, rotation (MFA key opt-in), automatic DB role sync |
+| Database role sync | `ops/db-sync.sh`, `ops/postgres/sync-roles.sh`, `ops/up.sh`: idempotent role/password reconciliation and login verification on every start |
 | CMS side (Laravel) | `management:sync-events` (idempotent, tolerates Management outages) and validated impersonation (`/management/impersonate`, 30 min, no platform routes). See `docs/MANAGEMENT.md` in the CMS |
 
 ### Verification
@@ -1069,12 +1268,15 @@ The diagnostic SQL queries (schemas, tables, partitions, `flyway_schema_history`
 |---|---|
 | Spring Boot / Netty startup on :8080 | Verified (V1–V6 baseline) |
 | V1–V6 migrations on PostgreSQL 17.11 | Verified |
-| V7–V21 migrations | New code, not compiled or run |
+| Application compiles and boots up to Flyway (2026-12-05) | Verified; stopped at `flywayInitializer` with SQL State `28P01` (role drift) |
+| DB role/password sync (`ops/db-sync.sh`) | Implemented; first run pending confirmation |
+| V7–V21 migrations | Not yet run; pending the first successful boot after the sync |
+| `management_app` privileges on V7–V21 schemas (`grants-check`) | Pending: `afterMigrate__grants.sql` lists only `organizations, catalog, audit, plans, entitlements, metering, billing` |
 | Full unit, integration and ArchUnit suites | Pending confirmation |
 | End-to-end security validation | Pending |
 | Load testing | Pending |
 
-> This code has not been compiled or run against Docker, Stripe or Nuvei. The first `./gradlew build integrationTest` is the real validation. Most likely points needing adjustment: Spring Boot 4 starter names (`libs.versions.toml`, marked `[VERIFICAR]`), `jarmode tools` in the Dockerfile and the Testcontainers 2.x path.
+> This code has not been run against Docker-hosted Stripe or Nuvei sandboxes. The first `./gradlew build integrationTest` is the real validation. Most likely points needing adjustment: Spring Boot 4 starter names (`libs.versions.toml`, marked `[VERIFICAR]`), `jarmode tools` in the Dockerfile and the Testcontainers 2.x path.
 
 The existence of a schema or table does not mean the use case is finished.
 
@@ -1094,6 +1296,7 @@ The existence of a schema or table does not mean the use case is finished.
 **Security and compliance**
 - Verify `audience` validation (`JWT_AUDIENCE`) against real tokens.
 - Complete the scope and permission matrix.
+- Extend `afterMigrate__grants.sql` to every schema created by V10–V21 (operations, payments, privacy, admin auth, `ops`) and verify with `./ops/db-sync.sh <env> grants-check`.
 - Verify effective separation of PostgreSQL roles and append-only audit constraints.
 - Define per-endpoint size limits.
 - Formal LOPDP/ISO evidence: the records exist; certification and legal review do not ([docs/COMPLIANCE.md](docs/COMPLIANCE.md) is a mapping).
@@ -1101,6 +1304,8 @@ The existence of a schema or table does not mean the use case is finished.
 **Operations**
 - PostgreSQL and Redis high availability (currently only a guide).
 - Backup and recovery; controlled deployment and migrations; secret management outside the repository.
+- Provider-side secret rotation (Resend, Stripe, Nuvei) is still manual; database-side rotation is automated by `ops/db-sync.sh`.
+- Confirm `docker-compose.ha.yml` mounts `sync-roles.sh` (or is an overlay of the prod file) and align `ops/up.sh ha`.
 
 **Auditing**
 - Monitor `audit_event_default` growth.
@@ -1131,9 +1336,22 @@ The existence of a schema or table does not mean the use case is finished.
 **Database changes.** Every structural change includes:
 1. A new Flyway migration.
 2. The required constraints and indexes.
-3. The corresponding permissions.
+3. The corresponding permissions: a new schema or table must be covered by `afterMigrate__grants.sql`; verify with `./ops/db-sync.sh dev grants-check` before merging.
 4. Integration tests.
 5. An update to this document if the architecture changes.
+
+**Environment variables.** Every new variable includes:
+1. An entry in `.env.example` (empty or with a safe default, comment on its own line).
+2. If it is a generable secret, an entry in `fill-secrets.sh`.
+3. An update to section 8 of this document.
+
+**Database roles and credentials.** A new `DB_*_PASSWORD` or a new database role additionally requires:
+1. Its creation, password and grants in `ops/postgres/sync-roles.sh` (and, for the first init, in `ops/postgres/init/`).
+2. The variable passed with `-e` in `ops/db-sync.sh` and declared in the `postgres` service of every compose file.
+3. A login check in the `sync` action.
+4. An update to [Database role synchronization](#database-role-synchronization).
+
+**Starting environments.** Use `ops/up.sh <env>`; never document or script a bare `docker compose up -d` as the way to start dev, prod or ha.
 
 ---
 

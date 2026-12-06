@@ -43,4 +43,10 @@ out/
 .env
 .env.*
 !.env.example
+.backup.env
+backups/
 secrets/
+# Si .agents/ y skills-lock.json son herramientas locales de IA (321 archivos hoy versionados), considerar ignorarlos y retirarlos del índice:
+#   git rm -r --cached .agents skills-lock.json .DS_Store ops/.DS_Store
+# .agents/
+# skills-lock.json

@@ -1,7 +1,9 @@
 # LOCAL DEVELOPMENT: infrastructure (Postgres, Redis) and, optionally, observability.
 # The API is run from IntelliJ/Gradle: ./gradlew bootRun (dev profile)
-#   docker compose -f docker-compose.dev.yml --env-file .env up -d
-#   docker compose -f docker-compose.dev.yml --env-file .env --profile observability up -d
+# Recommended (syncs DB role passwords with .env before anything depends on them):
+#   ./ops/up.sh dev [--observability] [--run]
+# Manual:
+#   docker compose -f docker-compose.dev.yml --env-file .env up -d postgres && ./ops/db-sync.sh dev
 services:
   postgres:
     image: postgres:17-alpine
@@ -16,7 +18,9 @@ services:
       - "${DB_HOST:-127.0.0.1}:${DB_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # First-init only (volume empty): creates roles. Idempotent re-sync is sync-roles.sh.
       - ./ops/postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./ops/postgres/sync-roles.sh:/sync-roles.sh:ro
     healthcheck:
       test:
         - CMD-SHELL

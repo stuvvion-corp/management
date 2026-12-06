@@ -153,4 +153,13 @@ class AdminAuthWiringConfig {
         if (email.isNotBlank() && password.isNotBlank() && runBlocking { provisioner.ensure(email, password) })
             log.warn("Primer administrador creado ({}). Quite BOOTSTRAP_ADMIN_* del entorno y active el 2FA.", email.substringBefore('@').take(2) + "***")
     }
+
+    /** Optional: MANAGEMENT_SUPERADMIN_EMAIL promotes that existing administrator to super admin at startup (idempotent). */
+    @Bean
+    fun promoteSuperAdmin(
+        provisioner: FirstAdminProvisioner,
+        @Value("\${management.adminauth.bootstrap.superadmin-email:}") email: String,
+    ) = ApplicationRunner {
+        if (email.isNotBlank() && runBlocking { provisioner.promoteToSuperAdmin(email) }) log.warn("Administrator promoted to super admin.")
+    }
 }

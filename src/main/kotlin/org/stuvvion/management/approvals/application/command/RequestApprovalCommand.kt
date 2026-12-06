@@ -9,4 +9,5 @@ data class RequestApprovalCommand(
     val organizationId: UUID?,
     val reason: String,
     val ttlMinutes: Long?,
+    val selfApprove: Boolean = false,
 )

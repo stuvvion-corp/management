@@ -20,5 +20,11 @@ object RequestContext {
         return Actor(jwt.subject ?: throw InvalidInputException("token without subject"), type)
     }
 
+    /** True when the platform roles carried by the token translate to [scope]. */
+    fun hasScope(jwt: Jwt, scope: String): Boolean {
+        val roles = (jwt.getClaim<Map<String, Any?>>("realm_access")?.get("roles") as? Collection<*>)?.filterIsInstance<String>().orEmpty()
+        return scope in org.stuvvion.management.shared.domain.service.PlatformRoleScopes.scopesFor(roles)
+    }
+
     fun correlationId(raw: String?): String? = raw?.takeIf { CORRELATION.matches(it) }
 }

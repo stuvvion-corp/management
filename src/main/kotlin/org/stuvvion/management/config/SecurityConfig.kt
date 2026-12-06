@@ -127,6 +127,8 @@ class SecurityConfig {
                 // Cuenta propia del administrador (contraseña, 2FA, sesiones): solo tokens de administradores de Management.
                 ex.pathMatchers("/api/v1/me/account", "/api/v1/me/account/**").hasAuthority("SCOPE_account:manage")
                 // Alta y gestión de administradores: solo platform-admin.
+                // Read-only role catalogue: any platform role can read it (every role carries organizations:read).
+                ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/admin-roles").hasAuthority("SCOPE_organizations:read")
                 ex.pathMatchers("/api/v1/platform/admins", "/api/v1/platform/admins/**").hasAuthority("SCOPE_users:security")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/privacy/**").hasAuthority("SCOPE_privacy:read")
                 ex.pathMatchers("/api/v1/platform/privacy/**").hasAuthority("SCOPE_privacy:write")

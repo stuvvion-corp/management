@@ -30,4 +30,13 @@ class FirstAdminProvisioner(
         audit.record("system", "admin.bootstrap", id.toString(), AuditOutcome.SUCCESS, ClientInfo(null, null, null))
         true
     }
+
+    /** Promotes an existing active administrator to super admin (for deployments created before the role existed). Idempotent. */
+    suspend fun promoteToSuperAdmin(email: String): Boolean = tx.inTransaction {
+        val user = users.findByEmail(email.trim().lowercase()) ?: return@inTransaction false
+        if (AdminRoles.SUPERADMIN in user.roles) return@inTransaction false
+        users.update(user.copy(roles = user.roles + AdminRoles.SUPERADMIN, updatedAt = clock.instant()))
+        audit.record("system", "admin.superadmin.promoted", user.id.toString(), AuditOutcome.SUCCESS, ClientInfo(null, null, null))
+        true
+    }
 }

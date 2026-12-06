@@ -1,5 +1,11 @@
 {
 	email {$ACME_EMAIL}
+	# Only if traffic reaches Caddy through Cloudflare's proxy (orange cloud): otherwise Management sees Cloudflare IPs
+	# and its per-IP limit (30/min on credential endpoints) would be shared by every client.
+	# servers {
+	#	trusted_proxies static <ranges from https://www.cloudflare.com/ips/>
+	#	client_ip_headers CF-Connecting-IP
+	# }
 }
 
 (security_headers) {
@@ -17,6 +23,7 @@
 	request_body {
 		max_size 1MB
 	}
+
 	# Only the health status is public; metrics and other actuator data remain internal.
 	@health path /actuator/health /actuator/health/*
 	handle @health {
@@ -30,6 +37,19 @@
 	handle /actuator/* {
 		respond 404
 	}
+
+	# Nuvei DMN: public by design (authenticated by checksum). Restrict to the provider's published ranges via NUVEI_WEBHOOK_CIDRS.
+	handle /api/v1/payments/webhooks/nuvei {
+		@not_nuvei not client_ip {$NUVEI_WEBHOOK_CIDRS}
+		respond @not_nuvei 403
+		reverse_proxy management:8080 {
+			lb_policy least_conn
+			health_uri /actuator/health/readiness
+			health_interval 5s
+			lb_try_duration 3s
+		}
+	}
+
 	handle {
 		reverse_proxy management:8080 {
 			lb_policy least_conn
@@ -42,5 +62,8 @@
 
 {$GRAFANA_HOST} {
 	import security_headers
+	# Grafana is an admin surface: allow only ADMIN_CIDRS (space-separated).
+	@not_admin not client_ip {$ADMIN_CIDRS}
+	respond @not_admin 403
 	reverse_proxy grafana:3000
 }

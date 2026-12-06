@@ -13,4 +13,6 @@ data class RequestApprovalRequest(
     val organizationId: UUID?,
     @field:NotBlank @field:Size(min = 10, max = 500) val reason: String?,
     @field:Min(1) @field:Max(1440) val ttlMinutes: Long?,
+    /** Super admin only: the request is created already approved (audited as `approval.self_approve`). */
+    val selfApprove: Boolean? = null,
 )

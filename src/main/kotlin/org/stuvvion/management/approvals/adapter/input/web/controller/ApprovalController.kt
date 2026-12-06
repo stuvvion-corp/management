@@ -30,6 +30,8 @@ import org.stuvvion.management.approvals.application.query.ListApprovalsQuery
 import org.stuvvion.management.approvals.domain.model.ApprovalStatus
 import org.stuvvion.management.shared.adapter.input.web.CursorCodec
 import org.stuvvion.management.shared.adapter.input.web.RequestContext
+import org.stuvvion.management.shared.domain.exception.ForbiddenOperationException
+import org.stuvvion.management.shared.domain.service.PlatformRoleScopes
 
 @RestController
 @RequestMapping("/api/v1/platform/approvals")
@@ -46,8 +48,10 @@ class ApprovalController(
         @AuthenticationPrincipal jwt: Jwt,
         @RequestHeader("X-Correlation-Id", required = false) correlationId: String?,
     ): ResponseEntity<ApprovalResponse> {
+        val selfApprove = body.selfApprove == true
+        if (selfApprove && !RequestContext.hasScope(jwt, PlatformRoleScopes.SELF_APPROVE_SCOPE)) throw ForbiddenOperationException("only a super admin can approve its own request")
         val created = requestApproval.request(
-            RequestApprovalCommand(body.action!!, body.targetType!!, body.targetId!!, body.organizationId, body.reason!!, body.ttlMinutes),
+            RequestApprovalCommand(body.action!!, body.targetType!!, body.targetId!!, body.organizationId, body.reason!!, body.ttlMinutes, selfApprove),
             RequestContext.actor(jwt), RequestContext.correlationId(correlationId),
         )
         return ResponseEntity.created(URI.create("/api/v1/platform/approvals/${created.id}")).body(created.toResponse())
