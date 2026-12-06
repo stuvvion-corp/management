@@ -20,7 +20,6 @@ services:
       - pgdata:/var/lib/postgresql/data
       # First-init only (volume empty): creates roles. Idempotent re-sync is sync-roles.sh.
       - ./ops/postgres/init:/docker-entrypoint-initdb.d:ro
-      - ./ops/postgres/sync-roles.sh:/sync-roles.sh:ro
     healthcheck:
       test:
         - CMD-SHELL

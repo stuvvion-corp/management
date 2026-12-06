@@ -5,7 +5,7 @@ Internal control plane of the STUVVION platform: governance, oversight, billing,
 **Kotlin 2.3 · Spring Boot 4.1.x · WebFlux · Coroutines · R2DBC · PostgreSQL 17 · Redis 7 · Flyway · JDK 25**
 
 > Internal tool. Not a product for end customers.
-> Status documented as of **December 5, 2026** · migrations **V1–V21**.
+> Status documented as of **December 6, 2026** · migrations **V1–V27**.
 
 ---
 
@@ -84,7 +84,7 @@ Internal control plane of the STUVVION platform: governance, oversight, billing,
 - Explicit authorization, deny by default.
 - Auditing restricted to inserts only.
 - One type per file, enforced by ArchUnit.
-- Database role credentials are reconciled with `.env` by an idempotent script on every start, never by hand.
+- Database roles are defined in a single idempotent script (`ops/postgres/init/01-roles.sh`) that runs on first volume init and is re-run by `ops/db-sync.sh`; role credentials are never fixed by hand.
 
 ---
 
@@ -181,13 +181,16 @@ src/
 │       ├── application.yml
 │       ├── application-dev.yml
 │       └── db/migration/
-│           ├── V1 … V21 (*.sql)
-│           └── afterMigrate__grants.sql
+│           ├── V1 … V27 (*.sql)
+│           └── afterMigrate__grants*.sql   # 9 callbacks: grants, payments, platform ops,
+│                                           # z adminauth, z integration events, z ops,
+│                                           # z privacy, z serviceauth, z tenantauth
 └── test/kotlin/org/stuvvion/management/
 ops/
 ├── postgres/
-│   ├── init/             # first-init only (empty volume): creates roles
-│   └── sync-roles.sh     # idempotent role/password/privilege sync + login check (runs inside the postgres container)
+│   └── init/
+│       └── 01-roles.sh   # single source of truth for DB roles; idempotent;
+│                         # runs on first volume init and via db-sync.sh
 ├── db-sync.sh            # host wrapper: ops/db-sync.sh <dev|prod|ha> [sync|grants-check]
 ├── up.sh                 # key check -> postgres -> db-sync -> rest of the stack [-> bootRun]
 ├── db-roles.sql          # installs WITHOUT Docker only
@@ -374,7 +377,7 @@ Arrows are conceptual relationships and contracts between contexts, not necessar
 
 Modular architecture based on schemas inside the `management` database. Each context owns its schema: logical isolation, clear table ownership, per-context permissions and independent evolution. Schemas are functional boundaries, not independent databases; a use case may share a transaction across contexts when justified.
 
-### 4.2. Verified schemas (V1–V6 baseline)
+### 4.2. Baseline schemas (V1–V6)
 
 | Schema | Tables | Responsibility |
 |---|---|---|
@@ -385,7 +388,7 @@ Modular architecture based on schemas inside the `management` database. Each con
 | `audit` | `audit_event` (partitioned), `audit_event_YYYY_MM`, `audit_event_default` | Append-only auditing |
 | `public` | `flyway_schema_history` | Flyway technical control |
 
-V7–V21 add usage, billing, payments, refunds, approvals, impersonation, incidents, push/outbox, integrations, administrator access, the distributed lock (`ops.scheduler_lock`) and privacy. Details on schemas, keys and constraints are in the SQL migrations and in [docs/DATABASE.md](docs/DATABASE.md).
+V7–V27 add usage metering, billing, audit partition maintenance, approvals, impersonation, incidents, notifications (push/outbox), integrations, payments, refunds, administrator access, the distributed lock (`ops.scheduler_lock`), privacy, customer (tenant) authentication, service-account authentication and extra entitlements. Details on schemas, keys and constraints are in the SQL migrations and in [docs/DATABASE.md](docs/DATABASE.md).
 
 `plan` and `plan_version` are separate so that configuration changes do not retroactively alter plans already contracted.
 
@@ -552,8 +555,10 @@ Location: `src/main/resources/db/migration/`
 | V4 | Plans, versions, features and subscriptions |
 | V5 | Subscription lifecycle and events |
 | V6 | Entitlement failure policy |
-| V7–V9 | `[TO COMPLETE]` usage, billing and platform roles (actual names as in the directory) |
-| V10–V14 | Platform operations: four-eyes approvals, impersonation, incidents, push (FCM) with outbox, integrations |
+| V7 | Usage metering |
+| V8 | Billing |
+| V9 | Audit partition maintenance |
+| V10–V14 | Platform operations: four-eyes approvals, impersonation, incidents, notifications (push/FCM with outbox), integrations |
 | V15 | Recurring and usage-based (`USAGE`) integration charges on invoices; lifecycle events for apps; impersonation guard |
 | V16 | Payment gateway (Stripe, Nuvei), webhooks, online invoice payment |
 | V17 | Refunds (dual approval, idempotency) and reconciliation of pending charges |
@@ -561,10 +566,17 @@ Location: `src/main/resources/db/migration/`
 | V19 | Distributed lock `ops.scheduler_lock` for scheduled tasks |
 | V20 | Privacy / LOPDP: processing activities, requests, breaches, retention |
 | V21 | Reconciliation against provider settlement |
+| V22 | Customer (tenant) authentication |
+| V23–V24 | Entitlements: CMS, commerce, Shopify Plus |
+| V25 | Service-account authentication |
+| V26 | Entitlements: e-invoicing, ERP |
+| V27 | Superadmin role |
 
-`afterMigrate__grants.sql` is a callback that applies table-level permissions after each migration. It runs with the migrator role (the owner of the objects), so it does not depend on `ALTER DEFAULT PRIVILEGES`. It must list every schema `management_app` needs; see [Development conventions](#20-development-conventions).
+> The content column of V7–V9 and V22–V27 is derived from the migration descriptions reported by Flyway; confirm it against the SQL files.
 
-**Verified:** V1–V6 on PostgreSQL 17.11. **Not yet run:** V7–V21 (the first boot attempt on 2026-12-05 stopped before Flyway could connect, see [Troubleshooting](#17-troubleshooting)).
+`afterMigrate__grants*.sql` are Flyway callbacks that apply table-level permissions after each migration: `grants`, `grants payments`, `grants platform ops`, `grants z adminauth`, `grants z integration events`, `grants z ops`, `grants z privacy`, `grants z serviceauth` and `grants z tenantauth`. They run with the migrator role (the owner of the objects), so they do not depend on `ALTER DEFAULT PRIVILEGES`. Every schema `management_app` needs must be covered by one of them; see [Development conventions](#20-development-conventions).
+
+**Applied by Flyway on a clean PostgreSQL 17.12 volume (2026-12-06):** V1–V27 and the nine `afterMigrate` grant callbacks. `grants-check` (effective privileges of `management_app`) is pending.
 
 ### Rules
 
@@ -605,7 +617,7 @@ JWT: validation of signature, `issuer`, expiration and `audience`. **Fail-closed
 | `management_app` | Application operations; no superuser and no `DELETE` on protected data |
 | `management_readonly` | Querying and exporters (`pg_monitor`) |
 
-The `audit` schema is insert-only (permissions + triggers). Roles are created at first volume initialization (`ops/postgres/init/`) and reconciled with `.env` on every start by `ops/db-sync.sh` ([Database role synchronization](#database-role-synchronization)). `ops/db-roles.sql` is only for installs without Docker. Principles: separate DDL and DML, per-schema access, `statement_timeout`, no credentials shared between environments. **Effective permissions are verified in PostgreSQL** (`./ops/db-sync.sh <env> grants-check`); a configuration file does not prove they are applied.
+The `audit` schema is insert-only (permissions + triggers). Roles are defined only in `ops/postgres/init/01-roles.sh`: Postgres runs it on first volume initialization and `ops/db-sync.sh` re-runs the same file on demand ([Database role synchronization](#database-role-synchronization)). `ops/db-roles.sql` is only for installs without Docker. Principles: separate DDL and DML, per-schema access, `statement_timeout`, no credentials shared between environments. **Effective permissions are verified in PostgreSQL** (`./ops/db-sync.sh <env> grants-check`); a configuration file does not prove they are applied.
 
 ### 6.4. SQL injection prevention
 
@@ -810,7 +822,7 @@ STUVVION_CMS_SECRET=dev-secret
 
 The template without secrets is in `.env.example`.
 
-> Spring Boot does **not** load `.env` automatically. Export the variables in the shell or set them in the IntelliJ Run Configuration. `ops/up.sh --run` does this for you.
+> Spring Boot does **not** load `.env` automatically. Export the variables in the shell or set them in the IntelliJ Run Configuration (for example with an EnvFile plugin). `ops/up.sh dev --run` does this for you. Without them Spring falls back to default users that do not exist (`role "management" does not exist`).
 
 ### Creating the `.env` from the template
 
@@ -882,17 +894,19 @@ Generates, rotates and validates the secrets of an env file.
 
 #### Database role synchronization
 
-PostgreSQL applies `POSTGRES_PASSWORD`, `DB_*_PASSWORD` and the init scripts **only when the data volume is first initialized**. Any later change to `.env` (including `fill-secrets.sh --rotate`) leaves the database roles with the old passwords, and Flyway fails at startup with `FATAL: password authentication failed for user "management_migrator"` (SQL State `28P01`).
+PostgreSQL runs the scripts in `docker-entrypoint-initdb.d` and applies `POSTGRES_PASSWORD` **only when the data volume is first initialized**. Any later change to `.env` (including `fill-secrets.sh --rotate`) would leave the database roles with the old passwords, and Flyway would fail at startup with `FATAL: password authentication failed for user "management_migrator"` (SQL State `28P01`).
 
-`ops/db-sync.sh` removes that class of failure. It runs `ops/postgres/sync-roles.sh` inside the postgres container, as superuser over the local socket (so it works even if the superuser password drifted), and on every run:
+To avoid a second copy of the role logic, `ops/postgres/init/01-roles.sh` is the **only** definition of the roles and is idempotent. Postgres executes it on first init; `ops/db-sync.sh` executes the same file inside the running container, as superuser over the local socket (so it works even if the superuser password drifted). On every run it:
 
 1. Creates `management_migrator`, `management_app` and `management_readonly` if missing.
 2. Forces their passwords (and the superuser's) to the current `.env` values.
 3. Reapplies `CONNECT` on the database, `CREATE` on the database and on `public` for the migrator (PG15+), `pg_monitor`, and the `management_app` / `management_readonly` timeouts.
-4. Verifies login of each role over TCP with scram (the unix socket and loopback are `trust` and would pass with any password).
-5. Fails if `DB_PASSWORD` ≠ `DB_APP_PASSWORD` (same role; the API logs in with `DB_PASSWORD`).
 
-Table-level privileges are not handled here: they are applied by the Flyway callback `afterMigrate__grants.sql` after every migration.
+Then `db-sync.sh` verifies login of each role over TCP with scram (the unix socket and loopback are `trust` and would pass with any password) and fails if `DB_PASSWORD` ≠ `DB_APP_PASSWORD` (same role; the API logs in with `DB_PASSWORD`).
+
+Table-level privileges are not handled here: they are applied by the Flyway `afterMigrate__grants*.sql` callbacks after every migration.
+
+The `postgres` service of **every** compose file must declare, in `environment:`, the variables `01-roles.sh` needs: `DB_SUPERUSER_PASSWORD`, `DB_MIGRATOR_USER`, `DB_MIGRATOR_PASSWORD`, `DB_APP_PASSWORD` and `DB_READONLY_PASSWORD`. If one is missing, the init script aborts and the container exits with code 2 on the first start of a fresh volume.
 
 | Command | Effect |
 |---|---|
@@ -972,15 +986,17 @@ docker compose -f docker-compose.dev.yml stop
 or, with the infrastructure already up:
 
 ```bash
-set -a; source .env; set +a
+set -a; source .env; set +a              # same shell as bootRun
 ./gradlew bootRun                        # dev profile, Caffeine cache
 CACHE_PROVIDER=redis ./gradlew bootRun   # try Redis
 ```
 
 ```bash
 curl -i http://localhost:8080/actuator/health   # {"status":"UP"}
-./ops/db-sync.sh dev grants-check               # after the first successful boot (V1–V21 applied)
+./ops/db-sync.sh dev grants-check               # after the first successful boot (V1–V27 applied)
 ```
+
+On the first boot a platform administrator is created from `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD`. Remove both variables from `.env` afterwards and enable 2FA.
 
 Stop with `Ctrl + C`. Endpoint availability depends on the effective Actuator and Security configuration.
 
@@ -1137,7 +1153,7 @@ flowchart TD
 
 Two Management replicas behind Caddy; the PostgreSQL lock ensures each scheduled task runs only once. This protects against a process crash, **not** against a host or database failure. Start it with `./ops/up.sh ha --build` so the role sync runs first. Guide: [docs/HIGH_AVAILABILITY.md](docs/HIGH_AVAILABILITY.md).
 
-> `ops/up.sh ha` and `ops/db-sync.sh ha` target `docker-compose.ha.yml` alone. If that file is an overlay of `docker-compose.prod.yml`, change the `ha)` case in both scripts to `-f docker-compose.prod.yml -f docker-compose.ha.yml`. If it defines its own `postgres` service, it needs the same `./ops/postgres/sync-roles.sh:/sync-roles.sh:ro` volume as the prod file.
+> `ops/up.sh ha` and `ops/db-sync.sh ha` target `docker-compose.ha.yml` alone. If that file is an overlay of `docker-compose.prod.yml`, change the `ha)` case in both scripts to `-f docker-compose.prod.yml -f docker-compose.ha.yml`. If it defines its own `postgres` service, it needs the same `./ops/postgres/init:/docker-entrypoint-initdb.d:ro` volume and the same `DB_*` environment variables as the prod file.
 
 ---
 
@@ -1177,23 +1193,27 @@ Variants: `docker-compose.ha.yml` (2 replicas) and `docker-compose.observability
 
 **WARNING: destructive. Deletes the `management` database and all its data. Development only. Not part of normal startup.**
 
+Option A, recreate only the database (roles survive; the database-level `GRANT`s are restored by the sync):
+
 ```bash
 docker compose -f docker-compose.dev.yml --env-file .env exec postgres sh -lc '
 psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 \
   -c "DROP DATABASE IF EXISTS \"$POSTGRES_DB\" WITH (FORCE)" \
   -c "CREATE DATABASE \"$POSTGRES_DB\""
 '
+./ops/up.sh dev --run    # db-sync restores CONNECT/CREATE; Flyway runs V1–V27
+```
 
-# Roles are cluster-level and survive DROP DATABASE, but the database-level
-# GRANTs (CONNECT / CREATE) are lost and init scripts do NOT re-run: re-sync.
-./ops/db-sync.sh dev
+Option B, new volume (also re-runs the init script):
 
-./gradlew bootRun   # Flyway detects an empty database and runs V1–V21
+```bash
+docker compose -f docker-compose.dev.yml --env-file .env --profile observability down -v
+./ops/up.sh dev --run
 ```
 
 The database owner is the superuser (`management_superuser` in dev); there is no `management` role. `ops/db-sync.sh` does not touch data: use it for password/role drift, not for this procedure.
 
-**Do not use `docker compose down -v` as a routine method**: it also deletes the persistent PostgreSQL volume (after it, init scripts run again and the roles are recreated from `.env`).
+**Do not use `docker compose down -v` as a routine method**: it deletes the persistent PostgreSQL volume.
 
 ---
 
@@ -1214,11 +1234,13 @@ The diagnostic SQL queries (schemas, tables, partitions, `flyway_schema_history`
 | Symptom | Cause | Fix |
 |---|---|---|
 | `FATAL: password authentication failed for user "management_migrator"` (SQL State `28P01`) at `flywayInitializer`; same for `management_app` / `management_readonly` | Role passwords are applied only at volume init; `.env` changed afterwards (rotation, regenerated secrets, volume created with other values) | `./ops/db-sync.sh dev sync` (or `prod`), then restart the API. Prevent it by starting via `./ops/up.sh` |
+| `FATAL: role "management" does not exist` (SQL State `28000`) with warnings `ADMIN_MFA_ENCRYPTION_KEY vacío` / `ADMIN_JWT_PRIVATE_KEY vacío` | `.env` was not exported to the shell running `bootRun`; Spring fell back to the default user `management` | Use `./ops/up.sh dev --run`, or `set -a; source .env; set +a` in the same shell; in IntelliJ load `.env` in the Run Configuration |
+| `ERROR: schema "<x>" already exists` (SQL State `42P06`) at `V1__baseline…`, with `flyway_schema_history` missing | The database holds schemas Flyway did not create (manual SQL or a lost history table) | Dev: `down -v` or recreate the database (section 16). Never run `flyway baseline` over a partially migrated schema |
+| `postgres` container `exited (2)` on the first start of a fresh volume (`Waiting` then exit) | `01-roles.sh` needs `DB_SUPERUSER_PASSWORD` and `DB_MIGRATOR_USER`, missing from the `postgres` service `environment:` | Declare them in every compose file; then `down -v` and `./ops/up.sh <env>` |
 | `FAIL login <role>` from `db-sync.sh` | Wrong password after sync or role cannot connect | Read the printed error; check `DB_PASSWORD == DB_APP_PASSWORD` and the `DB_*` values in `.env` |
 | `postgres is not running` from `db-sync.sh` | Container down | `./ops/up.sh <env>` |
-| `postgres` container was started before `sync-roles.sh` was mounted | Compose file updated without recreating the container | `docker compose -f docker-compose.<env>.yml --env-file .env up -d --force-recreate postgres` |
 | `permission denied for schema public` in Flyway | Migrator lacks `CREATE` on `public` (PG15+) | `./ops/db-sync.sh <env> sync` |
-| `permission denied for schema/table …` at runtime, after Flyway succeeded | A migration created a schema/table not covered by `afterMigrate__grants.sql` | `./ops/db-sync.sh <env> grants-check`, then extend the callback |
+| `permission denied for schema/table …` at runtime, after Flyway succeeded | A migration created a schema/table not covered by an `afterMigrate__grants*.sql` callback | `./ops/db-sync.sh <env> grants-check`, then extend the callbacks |
 | Prometheus shows `postgres-exporter` down after rotating | `management_readonly` password drifted | `./ops/db-sync.sh <env> sync`, restart the exporter |
 
 ### `fill-secrets.sh` and `.env`
@@ -1258,25 +1280,26 @@ The diagnostic SQL queries (schemas, tables, partitions, `flyway_schema_history`
 | Traces and logs | `docker-compose.observability.yml` (Tempo + Loki + Alloy), secret redaction |
 | Privacy (V20) | RoPA, data subject requests, breaches, retention-based purging. API `/api/v1/platform/privacy/**` |
 | Settlement reconciliation (V21) | `POST /api/v1/platform/payments/settlement-reconciliations` |
+| Customer and service authentication (V22, V25) | Tenant login and SSO; service-account client credentials |
+| Entitlements (V23, V24, V26) | CMS, commerce, Shopify Plus, e-invoicing, ERP |
+| Superadmin (V27) | Super admin role |
 | Secrets tooling | `fill-secrets.sh`: template key check, empty-secret fill, rotation (MFA key opt-in), automatic DB role sync |
-| Database role sync | `ops/db-sync.sh`, `ops/postgres/sync-roles.sh`, `ops/up.sh`: idempotent role/password reconciliation and login verification on every start |
+| Database role sync | `ops/postgres/init/01-roles.sh` (single idempotent definition), `ops/db-sync.sh`, `ops/up.sh`: role/password reconciliation and login verification on every start |
 | CMS side (Laravel) | `management:sync-events` (idempotent, tolerates Management outages) and validated impersonation (`/management/impersonate`, 30 min, no platform routes). See `docs/MANAGEMENT.md` in the CMS |
 
 ### Verification
 
 | Check | Status |
 |---|---|
-| Spring Boot / Netty startup on :8080 | Verified (V1–V6 baseline) |
-| V1–V6 migrations on PostgreSQL 17.11 | Verified |
-| Application compiles and boots up to Flyway (2026-12-05) | Verified; stopped at `flywayInitializer` with SQL State `28P01` (role drift) |
-| DB role/password sync (`ops/db-sync.sh`) | Implemented; first run pending confirmation |
-| V7–V21 migrations | Not yet run; pending the first successful boot after the sync |
-| `management_app` privileges on V7–V21 schemas (`grants-check`) | Pending: `afterMigrate__grants.sql` lists only `organizations, catalog, audit, plans, entitlements, metering, billing` |
+| Application boots on a clean volume; Flyway applies V1–V27 and the nine grant callbacks; Netty starts on :8080 (2026-12-06) | Verified |
+| DB role sync (`ops/db-sync.sh` → `01-roles.sh`): login of the three roles | Verified |
+| First-init race (`DB_SUPERUSER_PASSWORD` / `DB_MIGRATOR_USER` missing in compose `environment:`) | Fix pending verification with a fresh `down -v` + `./ops/up.sh dev --run` |
+| `management_app` privileges on every schema (`grants-check`) | Pending run |
 | Full unit, integration and ArchUnit suites | Pending confirmation |
 | End-to-end security validation | Pending |
 | Load testing | Pending |
 
-> This code has not been run against Docker-hosted Stripe or Nuvei sandboxes. The first `./gradlew build integrationTest` is the real validation. Most likely points needing adjustment: Spring Boot 4 starter names (`libs.versions.toml`, marked `[VERIFICAR]`), `jarmode tools` in the Dockerfile and the Testcontainers 2.x path.
+> This code has not been run against Stripe or Nuvei sandboxes. The first `./gradlew build integrationTest` is the real validation. Most likely points needing adjustment: Spring Boot 4 starter names (`libs.versions.toml`, marked `[VERIFICAR]`), `jarmode tools` in the Dockerfile and the Testcontainers 2.x path.
 
 The existence of a schema or table does not mean the use case is finished.
 
@@ -1296,7 +1319,7 @@ The existence of a schema or table does not mean the use case is finished.
 **Security and compliance**
 - Verify `audience` validation (`JWT_AUDIENCE`) against real tokens.
 - Complete the scope and permission matrix.
-- Extend `afterMigrate__grants.sql` to every schema created by V10–V21 (operations, payments, privacy, admin auth, `ops`) and verify with `./ops/db-sync.sh <env> grants-check`.
+- Run `./ops/db-sync.sh <env> grants-check` and confirm every `afterMigrate__grants*.sql` callback covers its schema.
 - Verify effective separation of PostgreSQL roles and append-only audit constraints.
 - Define per-endpoint size limits.
 - Formal LOPDP/ISO evidence: the records exist; certification and legal review do not ([docs/COMPLIANCE.md](docs/COMPLIANCE.md) is a mapping).
@@ -1305,7 +1328,8 @@ The existence of a schema or table does not mean the use case is finished.
 - PostgreSQL and Redis high availability (currently only a guide).
 - Backup and recovery; controlled deployment and migrations; secret management outside the repository.
 - Provider-side secret rotation (Resend, Stripe, Nuvei) is still manual; database-side rotation is automated by `ops/db-sync.sh`.
-- Confirm `docker-compose.ha.yml` mounts `sync-roles.sh` (or is an overlay of the prod file) and align `ops/up.sh ha`.
+- Confirm `docker-compose.ha.yml` mounts `init/` and declares the `DB_*` variables, and align `ops/up.sh ha`.
+- Optional guard in `build.gradle.kts` so `bootRun` fails with a clear message when `DB_USER`, `DB_PASSWORD`, `DB_MIGRATOR_USER`, `DB_MIGRATOR_PASSWORD`, `ADMIN_JWT_PRIVATE_KEY` or `ADMIN_MFA_ENCRYPTION_KEY` are not exported.
 
 **Auditing**
 - Monitor `audit_event_default` growth.
@@ -1336,7 +1360,7 @@ The existence of a schema or table does not mean the use case is finished.
 **Database changes.** Every structural change includes:
 1. A new Flyway migration.
 2. The required constraints and indexes.
-3. The corresponding permissions: a new schema or table must be covered by `afterMigrate__grants.sql`; verify with `./ops/db-sync.sh dev grants-check` before merging.
+3. The corresponding permissions: a new schema or table must be covered by an `afterMigrate__grants*.sql` callback; verify with `./ops/db-sync.sh dev grants-check` before merging.
 4. Integration tests.
 5. An update to this document if the architecture changes.
 
@@ -1346,9 +1370,9 @@ The existence of a schema or table does not mean the use case is finished.
 3. An update to section 8 of this document.
 
 **Database roles and credentials.** A new `DB_*_PASSWORD` or a new database role additionally requires:
-1. Its creation, password and grants in `ops/postgres/sync-roles.sh` (and, for the first init, in `ops/postgres/init/`).
-2. The variable passed with `-e` in `ops/db-sync.sh` and declared in the `postgres` service of every compose file.
-3. A login check in the `sync` action.
+1. Its creation, password and grants in `ops/postgres/init/01-roles.sh` (the only place roles are defined).
+2. The variable declared in the `postgres` service `environment:` of every compose file and passed with `-e` in `ops/db-sync.sh`.
+3. A login check in the `sync` action of `ops/db-sync.sh`.
 4. An update to [Database role synchronization](#database-role-synchronization).
 
 **Starting environments.** Use `ops/up.sh <env>`; never document or script a bare `docker compose up -d` as the way to start dev, prod or ha.
