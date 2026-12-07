@@ -95,3 +95,6 @@ Errores nuevos: `403` para `ForbiddenOperationException` (p. ej. el solicitante 
 | GET/POST | `/api/v1/platform/service-accounts` | `users:security` |
 | POST | `/api/v1/platform/service-accounts/{clientId}/rotate`, `/disable`, `/enable` | `users:security` |
 Detalle en `SERVICE_ACCOUNTS.md`.
+
+### GET /api/v1/platform/metrics/summary?period=YYYY-MM
+Aggregates for the admin dashboard. Response: `{period, generatedAt, organizations?, subscriptions?, invoices?, payments?, usage?}`. `organizations`/`subscriptions`: `[{key,count}]` by status. `invoices`/`payments`: `[{status,currency,count,totalMinor}]` (payments by `created_at` in the period). `usage`: `[{appKey,metric,quantity,eventCount}]`. Sections are omitted when the token lacks the scope (see ADR-007). 422 on a malformed `period`.

@@ -127,8 +127,6 @@ class SecurityConfig {
                 // Cuenta propia del administrador (contraseña, 2FA, sesiones): solo tokens de administradores de Management.
                 ex.pathMatchers("/api/v1/me/account", "/api/v1/me/account/**").hasAuthority("SCOPE_account:manage")
                 // Alta y gestión de administradores: solo platform-admin.
-                // Read-only role catalogue: any platform role can read it (every role carries organizations:read).
-                ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/admin-roles").hasAuthority("SCOPE_organizations:read")
                 ex.pathMatchers("/api/v1/platform/admins", "/api/v1/platform/admins/**").hasAuthority("SCOPE_users:security")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/privacy/**").hasAuthority("SCOPE_privacy:read")
                 ex.pathMatchers("/api/v1/platform/privacy/**").hasAuthority("SCOPE_privacy:write")
@@ -142,6 +140,9 @@ class SecurityConfig {
                     .hasAuthority("SCOPE_invoices:pay")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/organizations/*/invoices", "/api/v1/organizations/*/invoices/*")
                     .hasAnyAuthority("SCOPE_invoices:read", "SCOPE_invoices:read:platform")
+                // Dashboard summary: any section scope opens the door; the controller returns only the sections the token may see.
+                ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/metrics/summary")
+                    .hasAnyAuthority("SCOPE_organizations:read", "SCOPE_subscriptions:read", "SCOPE_billing:read", "SCOPE_usage:read:platform")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/billing/**")
                     .hasAuthority("SCOPE_billing:read")
                 ex.pathMatchers("/api/v1/platform/billing/**")
