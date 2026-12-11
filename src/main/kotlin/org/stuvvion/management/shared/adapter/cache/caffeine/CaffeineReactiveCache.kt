@@ -19,12 +19,17 @@ class CaffeineReactiveCache<K : Any, V : Any>(ttl: Duration, maxSize: Long) : Re
         .maximumSize(maxSize)
         .buildAsync()
 
-    override suspend fun getOrLoad(key: K, loader: suspend () -> V?): V? =
-        try {
-            cache.get(key) { _, _ -> scope.future { loader() ?: throw CacheMissException() } }.await()
+    override suspend fun getOrLoad(key: K, loader: suspend () -> V?): V? {
+        val future = cache.get(key) { _, _ -> scope.future { loader() ?: throw CacheMissException() } }
+        return try {
+            future.await()
         } catch (_: CacheMissException) {
+            // Caffeine drops a failed future in its own completion callback, which can run after this
+            // continuation. Remove it here (only if it is still this future) so absence is never cached.
+            cache.asMap().remove(key, future)
             null
         }
+    }
 
     override suspend fun invalidate(key: K) {
         cache.synchronous().invalidate(key)

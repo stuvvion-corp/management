@@ -2,7 +2,10 @@
 # Java version is a build argument so it can be raised without editing this file:  docker build --build-arg JAVA_VERSION=26 .
 ARG JAVA_VERSION=25
 # ---- build ----
-FROM eclipse-temurin:${JAVA_VERSION}-jdk AS build
+FROM --platform=$BUILDPLATFORM eclipse-temurin:${JAVA_VERSION}-jdk AS build
+# La imagen base define ENV JAVA_VERSION=jdk-<versión completa>; el build de Gradle espera un número.
+ARG JAVA_VERSION
+ENV JAVA_VERSION=${JAVA_VERSION}
 WORKDIR /src
 COPY gradlew settings.gradle.kts build.gradle.kts ./
 COPY gradle gradle

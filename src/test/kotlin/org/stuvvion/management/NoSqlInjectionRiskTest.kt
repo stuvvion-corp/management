@@ -20,6 +20,7 @@ class NoSqlInjectionRiskTest {
         "R2dbcInstallRepository.kt: sql",
         "R2dbcInstallEventStore.kt: sql",
         "R2dbcIncidentRepository.kt: sql",
+        "R2dbcMetricsReader.kt: sql",
     )
     private val reviewedDefinitions = setOf(
         "SELECT + (if (where.isEmpty()) \"\" else \"\" + where.joinToString(\"\")) + \"\"",
