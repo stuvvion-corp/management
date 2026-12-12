@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.r2dbc.core.DatabaseClient
 import org.stuvvion.management.adminauth.adapter.output.security.JwtKeys
+import org.stuvvion.management.tenantauth.adapter.input.web.SsoCookieSettings
 import org.stuvvion.management.audit.api.AuditRecorder
 import org.stuvvion.management.catalog.api.ApplicationDirectory
 import org.stuvvion.management.catalog.application.service.CatalogService
@@ -96,6 +97,14 @@ class TenantAuthWiringConfig {
             selfServiceTrialDays = trialDays, appLaunchUrls = launch,
         )
     }
+
+    @Bean
+    fun ssoCookieSettings(
+        @Value("\${management.tenantauth.sso-cookie.domain:}") domain: String,
+        @Value("\${management.tenantauth.sso-cookie.secure:true}") secure: Boolean,
+        @Value("\${management.tenantauth.refresh-ttl-days:7}") refreshDays: Long,
+        @Value("\${management.cors.allowed-origins:}") origins: List<String>,
+    ) = SsoCookieSettings(domain = domain.trim(), secure = secure, maxAge = Duration.ofDays(refreshDays), allowedOrigins = origins.map { it.trim() }.filter { it.isNotBlank() && it != "*" }.toSet())
 
     @Bean fun tenantAuditor(audit: AuditRecorder) = TenantAuditor(audit)
 

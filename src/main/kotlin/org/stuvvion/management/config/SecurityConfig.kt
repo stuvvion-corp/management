@@ -85,6 +85,9 @@ class SecurityConfig {
                 // Autenticación de CLIENTES (quienes contratan). Públicas salvo logout; respuestas genéricas y bloqueo por cuenta.
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/tenant/auth/register", "/api/v1/tenant/auth/verify-email", "/api/v1/tenant/auth/resend-verification",
                     "/api/v1/tenant/auth/login", "/api/v1/tenant/auth/refresh", "/api/v1/tenant/auth/forgot-password", "/api/v1/tenant/auth/reset-password").permitAll()
+                // Shared sign-in across the apps' subdomains: /session and /sso-logout are authorised by the HttpOnly cookie plus an allowed Origin.
+                ex.pathMatchers(HttpMethod.POST, "/api/v1/tenant/auth/session", "/api/v1/tenant/auth/sso-logout").permitAll()
+                ex.pathMatchers(HttpMethod.POST, "/api/v1/tenant/auth/sso-cookie").hasAuthority("SCOPE_tenant:profile")
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/tenant/auth/logout").hasAuthority("SCOPE_tenant:profile")
                 ex.pathMatchers("/api/v1/tenant/me", "/api/v1/tenant/me/**").hasAuthority("SCOPE_tenant:profile")
                 ex.pathMatchers("/api/v1/tenant/members", "/api/v1/tenant/members/**").hasAuthority("SCOPE_tenant:members:manage")
@@ -252,6 +255,7 @@ class SecurityConfig {
             allowedOrigins = origins.filter { it.isNotBlank() }
             allowedMethods = listOf("GET", "POST", "PUT", "PATCH", "OPTIONS")
             allowedHeaders = listOf("Authorization", "Content-Type", "X-Correlation-Id")
+            allowCredentials = origins.none { it.trim() == "*" } // the shared-session cookie travels cross-origin; never together with a wildcard
             maxAge = 600
         }
         return UrlBasedCorsConfigurationSource().apply { registerCorsConfiguration("/api/**", config) }
