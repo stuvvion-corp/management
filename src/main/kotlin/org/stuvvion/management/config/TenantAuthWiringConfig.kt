@@ -39,6 +39,7 @@ import org.stuvvion.management.tenantauth.application.port.output.TenantPassword
 import org.stuvvion.management.tenantauth.application.port.output.TenantSessionRepository
 import org.stuvvion.management.tenantauth.application.port.output.TenantTokenRepository
 import org.stuvvion.management.tenantauth.application.port.output.TenantUserRepository
+import org.stuvvion.management.tenantauth.application.service.PlatformOrganizationMembersService
 import org.stuvvion.management.tenantauth.application.service.TenantAccountService
 import org.stuvvion.management.tenantauth.application.service.TenantAppAccessService
 import org.stuvvion.management.tenantauth.application.service.TenantAuditor
@@ -129,6 +130,12 @@ class TenantAuthWiringConfig {
         users: TenantUserRepository, sessions: TenantSessionRepository, tokens: TenantTokenRepository, hasher: TenantPasswordHasher,
         mailer: TenantMailer, organizations: OrganizationProvisioner, audit: TenantAuditor, tx: TransactionRunner, clock: Clock, settings: TenantAuthSettings,
     ) = TenantAccountService(users, sessions, tokens, hasher, mailer, organizations, audit, tx, clock, settings)
+
+    @Bean
+    fun platformOrganizationMembersService(
+        users: TenantUserRepository, tokens: TenantTokenRepository, mailer: TenantMailer, organizations: OrganizationProvisioner,
+        audit: AuditRecorder, tx: TransactionRunner, clock: Clock, settings: TenantAuthSettings,
+    ) = PlatformOrganizationMembersService(users, tokens, mailer, organizations, audit, tx, clock, settings)
 
     @Bean
     fun tenantAppAccessService(

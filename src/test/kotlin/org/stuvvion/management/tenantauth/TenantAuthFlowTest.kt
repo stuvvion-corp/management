@@ -10,12 +10,18 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.assertFailsWith
 import kotlinx.coroutines.test.runTest
+import org.stuvvion.management.shared.domain.exception.ConflictException
 import org.stuvvion.management.shared.domain.exception.ForbiddenOperationException
+import org.stuvvion.management.shared.domain.exception.NotFoundException
+import org.stuvvion.management.shared.domain.model.Actor
+import org.stuvvion.management.shared.domain.model.ActorType
+import org.stuvvion.management.tenantauth.domain.model.TenantRole
 import org.stuvvion.management.shared.domain.exception.InvalidInputException
 import org.stuvvion.management.support.PassThroughTx
 import org.stuvvion.management.support.RecordingAudit
 import org.stuvvion.management.tenantauth.application.command.RegisterTenantCommand
 import org.stuvvion.management.tenantauth.application.command.TenantClientInfo
+import org.stuvvion.management.tenantauth.application.service.PlatformOrganizationMembersService
 import org.stuvvion.management.tenantauth.application.service.TenantAccountService
 import org.stuvvion.management.tenantauth.application.service.TenantAppAccessService
 import org.stuvvion.management.tenantauth.application.service.TenantAuditor
@@ -44,6 +50,7 @@ class TenantAuthFlowTest {
     private val auth = TenantAuthenticationService(users, sessions, hasher, issuer, orgs, audit, PassThroughTx, clock, settings)
     private val recovery = TenantPasswordRecoveryService(users, sessions, tokens, hasher, mail, audit, PassThroughTx, clock, settings)
     private val account = TenantAccountService(users, sessions, tokens, hasher, mail, orgs, audit, PassThroughTx, clock, settings)
+    private val platformMembers = PlatformOrganizationMembersService(users, tokens, mail, orgs, rec, PassThroughTx, clock, settings)
     private val apps = TenantAppAccessService(users, tokens, FakeApplications(), subs, orgs, audit, PassThroughTx, clock, settings)
 
     private val pw = "Correct-horse-battery-9"
@@ -149,6 +156,38 @@ class TenantAuthFlowTest {
         val bob = users.map.values.first { it.email == "bob@acme.com" }
         assertFailsWith<ForbiddenOperationException> { account.invite(bob.id, "eve@acme.com", "Eve", client) }
         assertFalse(TenantScopes.SUBSCRIBE in TenantScopes.forUser(bob.role, true))
+    }
+
+    @Test fun `platform admin invites the owner of a hand-created organization, who sets a password and can subscribe and launch`() = runTest {
+        val org = orgs.createForCustomer("Stuvvion", "admin:1", null)
+        val admin = Actor("admin-1", ActorType.PLATFORM_USER)
+        val owner = platformMembers.invite(org.id, " Admin@Stuvvion.com ", "Stuvvion Admin", TenantRole.OWNER, admin, "cid")
+        assertEquals("admin@stuvvion.com", owner.email)
+        assertTrue(owner.invitationPending)
+        assertEquals(1, mail.invitations.size)
+        assertEquals("tenant.member.invited_by_platform", rec.records.last().action)
+        assertEquals("admin-1", rec.records.last().actor.id)
+        recovery.resetPassword(mail.invitations.single().second, "Owner-very-strong-pass-7", client)
+        val user = users.map.values.single { it.email == "admin@stuvvion.com" }
+        assertEquals(TenantRole.OWNER, user.role)
+        assertTrue(user.emailVerified)
+        assertNotNull(auth.login("admin@stuvvion.com", "Owner-very-strong-pass-7", client))
+        assertTrue(TenantScopes.LAUNCH in TenantScopes.forUser(user.role, true))
+        apps.subscribe(user.id, "stuvgraph", UUID.randomUUID(), client)
+        assertTrue(apps.launch(user.id, "stuvgraph", client).launchUrl.startsWith("https://cms.example/management/sso?code="))
+        assertEquals(listOf("admin@stuvvion.com"), platformMembers.list(org.id).map { it.email })
+    }
+
+    @Test fun `platform invite rejects duplicates, unknown or inactive organizations and bad input`() = runTest {
+        val org = orgs.createForCustomer("Acme", "admin:1", null)
+        val admin = Actor("admin-1", ActorType.PLATFORM_USER)
+        platformMembers.invite(org.id, "ana@acme.com", "Ana", TenantRole.OWNER, admin, null)
+        assertFailsWith<ConflictException> { platformMembers.invite(org.id, "ana@acme.com", "Ana", TenantRole.MEMBER, admin, null) }
+        assertFailsWith<NotFoundException> { platformMembers.invite(UUID.randomUUID(), "x@acme.com", "X", TenantRole.OWNER, admin, null) }
+        assertFailsWith<NotFoundException> { platformMembers.list(UUID.randomUUID()) }
+        assertFailsWith<InvalidInputException> { platformMembers.invite(org.id, "not-an-email", "X", TenantRole.OWNER, admin, null) }
+        orgs.orgs[org.id] = org.copy(active = false)
+        assertFailsWith<ConflictException> { platformMembers.invite(org.id, "bob@acme.com", "Bob", TenantRole.MEMBER, admin, null) }
     }
 
     @Test fun `subscribe is per app and launch needs an active subscription of THAT app`() = runTest {
