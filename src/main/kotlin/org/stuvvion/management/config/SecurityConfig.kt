@@ -128,6 +128,8 @@ class SecurityConfig {
                 ex.pathMatchers("/api/v1/me/account", "/api/v1/me/account/**").hasAuthority("SCOPE_account:manage")
                 // Alta y gestión de administradores: solo platform-admin.
                 ex.pathMatchers("/api/v1/platform/admins", "/api/v1/platform/admins/**").hasAuthority("SCOPE_users:security")
+                // Read-only role catalogue (Roles y permisos, and the role pickers): every platform administrator, no tenant or service token.
+                ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/admin-roles").hasAuthority("SCOPE_account:manage")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/privacy/**").hasAuthority("SCOPE_privacy:read")
                 ex.pathMatchers("/api/v1/platform/privacy/**").hasAuthority("SCOPE_privacy:write")
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/platform/payments/settlement-reconciliations")
