@@ -6,7 +6,6 @@ import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.mail.javamail.JavaMailSenderImpl
 import org.springframework.r2dbc.core.DatabaseClient
 import org.stuvvion.management.adminauth.adapter.output.security.JwtKeys
 import org.stuvvion.management.audit.api.AuditRecorder
@@ -23,8 +22,8 @@ import org.stuvvion.management.plans.api.PlanPricingApi
 import org.stuvvion.management.shared.application.DistributedLock
 import org.stuvvion.management.shared.application.port.output.TransactionRunner
 import org.stuvvion.management.tenantauth.adapter.input.scheduler.TenantRetentionScheduler
-import org.stuvvion.management.tenantauth.adapter.output.mail.DisabledTenantMailer
-import org.stuvvion.management.tenantauth.adapter.output.mail.SmtpTenantMailer
+import org.stuvvion.management.mail.api.MailSender
+import org.stuvvion.management.tenantauth.adapter.output.mail.EmailTenantMailer
 import org.stuvvion.management.tenantauth.adapter.output.persistence.R2dbcTenantSessionRepository
 import org.stuvvion.management.tenantauth.adapter.output.persistence.R2dbcTenantTokenRepository
 import org.stuvvion.management.tenantauth.adapter.output.persistence.R2dbcTenantUserRepository
@@ -72,26 +71,13 @@ class TenantAuthWiringConfig {
         @Value("\${management.tenantauth.access-ttl-seconds:900}") ttl: Long,
     ): TenantAccessTokenIssuer = NimbusTenantAccessTokenIssuer(keys, issuer, audience, ttl, clock)
 
+    /** Content of the customer emails; the provider is chosen by the mail module (MailWiringConfig). */
     @Bean
     fun tenantMailer(
-        @Value("\${management.adminauth.smtp.host:}") host: String,
-        @Value("\${management.adminauth.smtp.port:587}") port: Int,
-        @Value("\${management.adminauth.smtp.username:}") user: String,
-        @Value("\${management.adminauth.smtp.password:}") pass: String,
+        mail: MailSender,
         @Value("\${management.tenantauth.mail-from:no-reply@localhost}") from: String,
         @Value("\${management.tenantauth.portal-url:http://localhost:3100}") portalUrl: String,
-    ): TenantMailer {
-        if (host.isBlank()) return DisabledTenantMailer()
-        val sender = JavaMailSenderImpl().apply {
-            this.host = host; this.port = port
-            if (user.isNotBlank()) { username = user; password = pass }
-            javaMailProperties["mail.smtp.auth"] = user.isNotBlank().toString()
-            javaMailProperties["mail.smtp.starttls.enable"] = "true"
-            javaMailProperties["mail.smtp.connectiontimeout"] = "5000"
-            javaMailProperties["mail.smtp.timeout"] = "10000"
-        }
-        return SmtpTenantMailer(sender, from, portalUrl.trimEnd('/'))
-    }
+    ): TenantMailer = EmailTenantMailer(mail, from, portalUrl.trimEnd('/'))
 
     @Bean
     fun tenantAuthSettings(

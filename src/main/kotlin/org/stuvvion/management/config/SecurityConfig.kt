@@ -188,6 +188,11 @@ class SecurityConfig {
                     .hasAuthority("SCOPE_integrations:read")
                 ex.pathMatchers("/api/v1/platform/integrations", "/api/v1/platform/integrations/**", "/api/v1/platform/integration-installs/**")
                     .hasAuthority("SCOPE_integrations:write")
+                // Credentials area (Manager): masked read for platform admins; changes and test emails only for the super admin.
+                ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/credentials", "/api/v1/platform/credentials/**")
+                    .hasAuthority("SCOPE_credentials:read")
+                ex.pathMatchers("/api/v1/platform/credentials", "/api/v1/platform/credentials/**", "/api/v1/platform/mail/**")
+                    .hasAuthority("SCOPE_credentials:write")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/audit-events", "/api/v1/audit-events/**")
                     .hasAuthority("SCOPE_audit:read")
                 ex.pathMatchers("/actuator/**").hasAuthority("SCOPE_platform:operate")

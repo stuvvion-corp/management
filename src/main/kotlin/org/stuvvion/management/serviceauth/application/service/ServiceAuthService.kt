@@ -54,6 +54,7 @@ class ServiceAuthService(
         val id = clientId.trim().lowercase()
         require(CLIENT_ID.matches(id)) { "invalid clientId" }
         require(scopes.isNotEmpty() && scopes.all { SCOPE.matches(it) }) { "invalid scopes" }
+        require(scopes.none { it.startsWith(CREDENTIALS_SCOPE_PREFIX) }) { "credentials scopes cannot be granted to service accounts" }
         require(accounts.findByClientId(id) == null) { "service account already exists" }
         val secret = newSecret()
         val now = clock.instant()
@@ -97,5 +98,7 @@ class ServiceAuthService(
         val CLIENT_ID = Regex("^[a-z0-9][a-z0-9._-]{2,62}$")
         val SCOPE = Regex("^[a-z0-9:._-]{1,80}$")
         const val MAX_GRACE_SECONDS = 7L * 24 * 3600
+        /** The credentials area is for human platform administrators only (audited per person). */
+        const val CREDENTIALS_SCOPE_PREFIX = "credentials:"
     }
 }

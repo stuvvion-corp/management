@@ -33,4 +33,16 @@ class PlatformRoleScopesTest {
         assertTrue("billing:write" in s)
         assertFalse("plans:write" in s)
     }
+
+    @Test
+    fun `only the super admin can change credentials, admins can read them masked`() {
+        assertTrue("credentials:write" in PlatformRoleScopes.scopesFor(listOf("platform-superadmin")))
+        assertTrue("credentials:read" in PlatformRoleScopes.scopesFor(listOf("platform-admin")))
+        listOf("platform-admin", "platform-billing", "platform-support").forEach {
+            assertFalse("credentials:write" in PlatformRoleScopes.scopesFor(listOf(it)), it)
+        }
+        listOf("platform-billing", "platform-support").forEach {
+            assertFalse("credentials:read" in PlatformRoleScopes.scopesFor(listOf(it)), it)
+        }
+    }
 }
