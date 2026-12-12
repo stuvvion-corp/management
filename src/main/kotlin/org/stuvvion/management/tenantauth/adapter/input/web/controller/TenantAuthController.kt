@@ -1,7 +1,9 @@
 package org.stuvvion.management.tenantauth.adapter.input.web.controller
 
 import jakarta.validation.Valid
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.web.bind.annotation.PostMapping
@@ -11,6 +13,7 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.server.ServerWebExchange
+import org.stuvvion.management.tenantauth.adapter.input.web.SsoCookieSettings
 import org.stuvvion.management.tenantauth.adapter.input.web.dto.request.RegisterTenantRequest
 import org.stuvvion.management.tenantauth.adapter.input.web.dto.request.TenantEmailRequest
 import org.stuvvion.management.tenantauth.adapter.input.web.dto.request.TenantLoginRequest
@@ -34,6 +37,7 @@ class TenantAuthController(
     private val registration: RegisterTenant,
     private val auth: AuthenticateTenant,
     private val recovery: RecoverTenantPassword,
+    private val cookie: SsoCookieSettings,
 ) {
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.ACCEPTED)
@@ -76,6 +80,33 @@ class TenantAuthController(
     @ResponseStatus(HttpStatus.NO_CONTENT)
     suspend fun reset(@Valid @RequestBody body: TenantResetPasswordRequest, exchange: ServerWebExchange) =
         recovery.resetPassword(body.token, body.newPassword, TenantAuthMapper.client(exchange))
+
+    /** Starts the shared sign-in for this browser: sets the HttpOnly cookie for the signed-in customer. Call it after signing in. */
+    @PostMapping("/sso-cookie")
+    suspend fun openSso(@AuthenticationPrincipal jwt: Jwt, exchange: ServerWebExchange): ResponseEntity<Void> {
+        val token = auth.openSso(TenantAuthMapper.userId(jwt), TenantAuthMapper.sessionId(jwt), TenantAuthMapper.client(exchange)) ?: throw invalid()
+        return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, cookie.issue(token).toString()).build()
+    }
+
+    /** An app without a session asks for one using the shared cookie. Only the configured web origins may do it. */
+    @PostMapping("/session")
+    suspend fun session(exchange: ServerWebExchange): TenantTokenResponse {
+        requireAllowedOrigin(exchange)
+        val token = exchange.request.cookies.getFirst(cookie.name)?.value?.takeIf { it.isNotBlank() } ?: throw invalid()
+        return TenantAuthMapper.toResponse(auth.exchangeSso(token, TenantAuthMapper.client(exchange)) ?: throw invalid())
+    }
+
+    /** Signs out of the shared session (and clears the cookie). The app's own session is closed with `/logout`. */
+    @PostMapping("/sso-logout")
+    suspend fun ssoLogout(exchange: ServerWebExchange): ResponseEntity<Void> {
+        requireAllowedOrigin(exchange)
+        exchange.request.cookies.getFirst(cookie.name)?.value?.takeIf { it.isNotBlank() }?.let { auth.closeSso(it, TenantAuthMapper.client(exchange)) }
+        return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, cookie.clear().toString()).build()
+    }
+
+    private fun requireAllowedOrigin(exchange: ServerWebExchange) {
+        if (!cookie.originAllowed(exchange.request.headers.getFirst(HttpHeaders.ORIGIN))) throw ResponseStatusException(HttpStatus.FORBIDDEN, "origin not allowed")
+    }
 
     private fun invalid() = ResponseStatusException(HttpStatus.UNAUTHORIZED, "invalid credentials")
 }

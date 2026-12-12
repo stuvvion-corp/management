@@ -190,6 +190,48 @@ class TenantAuthFlowTest {
         assertFailsWith<ConflictException> { platformMembers.invite(org.id, "bob@acme.com", "Bob", TenantRole.MEMBER, admin, null) }
     }
 
+    @Test fun `shared sign-in gives each app its own session and never rotates the cookie token`() = runTest {
+        registerAndVerify()
+        val first = auth.login("ana@acme.com", pw, client)!!
+        val user = users.map.values.single()
+        val sid = sessions.map.values.first { it.userId == user.id }.id
+        val sso = auth.openSso(user.id, sid, client)!!
+        // Two apps trade the same cookie for sessions of their own.
+        val manager = auth.exchangeSso(sso, client)!!
+        val studio = auth.exchangeSso(sso, client)!!
+        assertTrue(manager.refreshToken != studio.refreshToken)
+        // One app rotating its refresh token does not affect the other app nor the cookie.
+        val rotated = auth.refresh(manager.refreshToken, client)!!
+        assertNotNull(auth.refresh(studio.refreshToken, client))
+        assertNotNull(auth.exchangeSso(sso, client))
+        assertTrue(rotated.refreshToken != manager.refreshToken)
+        assertEquals(first.expiresInSeconds, manager.expiresInSeconds)
+        assertTrue(rec.records.any { it.action == "tenant.sso.exchanged" })
+    }
+
+    @Test fun `sso token rejects unknown tokens, closed sessions, disabled users and suspended organizations`() = runTest {
+        registerAndVerify()
+        auth.login("ana@acme.com", pw, client)!!
+        val user = users.map.values.single()
+        val sid = sessions.map.values.first().id
+        assertNull(auth.exchangeSso("not-a-token", client))
+        assertNull(auth.openSso(user.id, UUID.randomUUID(), client)) // caller's session is not active
+        val sso = auth.openSso(user.id, sid, client)!!
+        auth.closeSso("not-a-token", client) // unknown token: ignored
+        assertNotNull(auth.exchangeSso(sso, client))
+        auth.closeSso(sso, client)
+        assertNull(auth.exchangeSso(sso, client))
+        val sso2 = auth.openSso(user.id, sid, client)!!
+        clock.now = clock.now.plus(Duration.ofDays(8)) // beyond the refresh TTL
+        assertNull(auth.exchangeSso(sso2, client))
+        clock.now = clock.now.minus(Duration.ofDays(8))
+        users.map[user.id] = user.copy(enabled = false)
+        assertNull(auth.exchangeSso(sso2, client))
+        users.map[user.id] = user
+        val org = orgs.orgs.values.single(); orgs.orgs[org.id] = org.copy(active = false)
+        assertNull(auth.exchangeSso(sso2, client))
+    }
+
     @Test fun `subscribe is per app and launch needs an active subscription of THAT app`() = runTest {
         val owner = registerAndVerify()
         assertFailsWith<ForbiddenOperationException> { apps.launch(owner, "stuvgraph", client) } // sin suscripción

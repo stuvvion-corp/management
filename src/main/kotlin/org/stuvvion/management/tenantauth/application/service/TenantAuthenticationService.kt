@@ -84,6 +84,37 @@ class TenantAuthenticationService(
         }
     }
 
+    override suspend fun openSso(userId: UUID, sessionId: UUID, client: TenantClientInfo): String? = tx.inTransaction {
+        val now = clock.instant()
+        if (!sessions.isActive(sessionId, now)) return@inTransaction null
+        val user = users.findById(userId)?.takeIf { it.enabled } ?: return@inTransaction null
+        val token = TenantOpaqueTokens.newToken()
+        sessions.insert(
+            TenantSession(Uuid7.next(now), user.id, TenantOpaqueTokens.hash(token), null, client.ip?.take(64), client.userAgent?.take(200), now, now, now.plus(settings.refreshTtl), null),
+        )
+        audit.record(user.id, user.organizationId, "tenant.sso.opened", AuditOutcome.SUCCESS, client)
+        token
+    }
+
+    override suspend fun exchangeSso(ssoToken: String, client: TenantClientInfo): TenantTokens? = tx.inTransaction {
+        val now = clock.instant()
+        val session = sessions.findByRefreshHash(TenantOpaqueTokens.hash(ssoToken)) ?: return@inTransaction null
+        if (session.revokedAt != null || !session.expiresAt.isAfter(now) || !session.createdAt.plus(settings.sessionAbsoluteMax).isAfter(now)) return@inTransaction null
+        val user = users.findById(session.userId)?.takeIf { it.enabled } ?: return@inTransaction null
+        if (organizations.find(user.organizationId)?.active != true) return@inTransaction null
+        val tokens = startSession(user, client, now)
+        audit.record(user.id, user.organizationId, "tenant.sso.exchanged", AuditOutcome.SUCCESS, client)
+        tokens
+    }
+
+    override suspend fun closeSso(ssoToken: String, client: TenantClientInfo) {
+        tx.inTransaction {
+            val session = sessions.findByRefreshHash(TenantOpaqueTokens.hash(ssoToken)) ?: return@inTransaction
+            sessions.revoke(session.id, session.userId, "sso_logout", clock.instant())
+            audit.record(session.userId, null, "tenant.sso.closed", AuditOutcome.SUCCESS, client)
+        }
+    }
+
     private suspend fun startSession(user: TenantUser, client: TenantClientInfo, now: Instant): TenantTokens {
         val sessionId = Uuid7.next(now)
         val refresh = TenantOpaqueTokens.newToken()
