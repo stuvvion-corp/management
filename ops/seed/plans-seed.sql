@@ -3,7 +3,8 @@
 -- con sus tarifas de excedente. NO crea organizaciones, usuarios, suscripciones ni cuentas de servicio.
 -- Idempotente: un plan que ya existe (app_key + plan_key, público) se salta sin tocarlo; los cambios posteriores de precio se hacen
 -- desde Manager (nueva versión + aprobación de 4 ojos).
--- StuvFact y StuvERP no se siembran: sus precios los decide el negocio (docs/EINVOICING_ERP_PLANS.md).
+-- StuvFact y StuvERP: un plan "Básico" en BORRADOR con precio 0 (marcador); el precio lo decide el negocio y se publica desde Manager.
+-- StuvFit no tiene entitlements definidos todavía: no se siembra.
 -- Las aplicaciones del catálogo (stuvgraph, stuvcommerce, stuvfit, stuvfact, stuverp) ya las crea la migración V2.
 -- Uso (servidor):  docker compose exec -T postgres psql -U postgres -d management -v ON_ERROR_STOP=1 < plans-seed.sql
 \set ON_ERROR_STOP on
@@ -39,6 +40,37 @@ END IF;
 UPDATE plans.plan_version SET status = 'PUBLISHED', approved_by = 'seed-approver', approved_at = now(), published_at = now(), updated_at = now() WHERE id = v_ver;
 END LOOP;
 END $seed$;
+
+
+-- 2) StuvFact y StuvERP: plan "Básico" en BORRADOR (no se vende hasta publicarlo). Precio 0 como marcador: el precio lo decide el
+--    negocio. En Manager > Planes: editar el precio de la versión 1 y publicarla (4 ojos; el superadmin puede autoaprobar).
+DO $seed2$
+DECLARE p jsonb; g jsonb; v_plan uuid; v_ver uuid;
+BEGIN
+FOR p IN SELECT jsonb_array_elements($json$[
+ {"app":"stuvfact","key":"basico","name":"Básico","grants":[
+   {"k":"module.einvoicing","t":"BOOLEAN","v":true},{"k":"module.einvoicing_ec","t":"BOOLEAN","v":true},{"k":"module.einvoicing_void","t":"BOOLEAN","v":true},
+   {"k":"einvoicing.documents.monthly","t":"QUOTA_PERIOD","v":300},{"k":"einvoicing.issuers.max","t":"INT_LIMIT","v":1},{"k":"einvoicing.emission_points.max","t":"INT_LIMIT","v":2}]},
+ {"app":"stuverp","key":"basico","name":"Básico","grants":[
+   {"k":"module.erp","t":"BOOLEAN","v":true},{"k":"module.erp_accounting","t":"BOOLEAN","v":true},{"k":"module.erp_inventory","t":"BOOLEAN","v":true},
+   {"k":"module.erp_purchasing","t":"BOOLEAN","v":true},{"k":"module.erp_sales","t":"BOOLEAN","v":true},
+   {"k":"erp.companies.max","t":"INT_LIMIT","v":1},{"k":"erp.branches.max","t":"INT_LIMIT","v":2},{"k":"erp.users.max","t":"INT_LIMIT","v":5}]}
+]$json$::jsonb) LOOP
+  SELECT id INTO v_plan FROM plans.plan WHERE app_key = p->>'app' AND plan_key = p->>'key' AND organization_id IS NULL;
+  IF v_plan IS NOT NULL THEN CONTINUE; END IF;
+  v_plan := gen_random_uuid(); v_ver := gen_random_uuid();
+  INSERT INTO plans.plan (id, app_key, plan_key, name, visibility, organization_id, created_by, created_at, updated_at)
+  VALUES (v_plan, p->>'app', p->>'key', p->>'name', 'PUBLIC', NULL, 'seed', now(), now());
+  INSERT INTO plans.plan_version (id, plan_id, version_number, status, currency, amount_minor, charge_type, period, created_by, created_at, modified_by, updated_at)
+  VALUES (v_ver, v_plan, 1, 'DRAFT', 'USD', 0, 'RECURRING', 'MONTH', 'seed', now(), 'seed', now());
+  FOR g IN SELECT jsonb_array_elements(p->'grants') LOOP
+    INSERT INTO plans.plan_version_entitlement (plan_version_id, entitlement_key, value_type, int_value, bool_value)
+    VALUES (v_ver, g->>'k', g->>'t',
+            CASE WHEN g->>'t' = 'BOOLEAN' THEN NULL ELSE (g->>'v')::bigint END,
+            CASE WHEN g->>'t' = 'BOOLEAN' THEN (g->>'v')::boolean ELSE NULL END);
+  END LOOP;
+END LOOP;
+END $seed2$;
 
 COMMIT;
 
