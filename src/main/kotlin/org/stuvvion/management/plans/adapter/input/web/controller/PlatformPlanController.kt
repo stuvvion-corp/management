@@ -113,6 +113,7 @@ class PlatformPlanController(
     ): PlanVersionResponse =
         publishVersion.publish(
             planId, versionId, body.expectedVersion!!, RequestContext.actor(jwt), RequestContext.correlationId(correlationId),
+            RequestContext.hasScope(jwt, org.stuvvion.management.shared.domain.service.PlatformRoleScopes.SELF_APPROVE_SCOPE),
         ).toResponse()
 
     @PostMapping("/{planId}/versions/{versionId}/retire")
