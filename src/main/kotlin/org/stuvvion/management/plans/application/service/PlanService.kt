@@ -175,6 +175,7 @@ class PlanService(
         expectedVersion: Long,
         actor: Actor,
         correlationId: String?,
+        selfApprove: Boolean,
     ): PlanVersion {
         val now = now()
 
@@ -186,7 +187,8 @@ class PlanService(
                 throw ConflictException("plan version was modified by someone else")
             }
 
-            val next = current.published(actor.id, requireDistinctApprover, now)
+            // El super admin (scope approvals:self-approve) puede publicar lo que él mismo redactó; el resto sigue con cuatro ojos.
+            val next = current.published(actor.id, requireDistinctApprover && !selfApprove, now)
 
             repository.retireOtherPublished(planId, versionId, actor.id, now)
 
