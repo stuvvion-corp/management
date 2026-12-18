@@ -32,6 +32,7 @@ y API incluidas desde el inicio, y SLA de soporte explícito por plan.
 |---|---|
 | `ecommerce.products.max` | **Sí** (alta de producto) |
 | `ecommerce.orders.monthly` | **Sí** (inicio de checkout; cuenta pedidos no cancelados del mes) |
+| `ecommerce.stores.max` | **Sí** (alta de tienda, stuvcommerce ≥ 1.1.0). Si el plan no lo fija, Commerce asume 1 tienda: fíjalo en cada plan de Commerce |
 | Estado de suscripción `TRIAL`/`ACTIVE` | **Sí** (todas las operaciones de escritura y el checkout) |
 | `ecommerce.storefront_keys.max`, `staff`, `locations`, `currencies`, `custom_domains`, `discount_codes`, `transaction_fee.bps` | **No**: definido en el plan; falta el módulo/enforcement en Commerce |
 | Todos los `module.*` (descuentos, carrito abandonado, tarjetas regalo, multimoneda, informes, fraude, B2B, checkout, soporte) | **No**: las funciones aún no existen en Commerce |
