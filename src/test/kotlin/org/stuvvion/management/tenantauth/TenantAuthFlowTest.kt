@@ -241,6 +241,15 @@ class TenantAuthFlowTest {
         assertFailsWith<ForbiddenOperationException> { apps.launch(owner, "stuvcommerce", client) } // otra app, no contratada
     }
 
+    @Test fun `owner changes plan now or at period end, and only with a live subscription`() = runTest {
+        val owner = registerAndVerify()
+        val v1 = UUID.randomUUID(); val v2 = UUID.randomUUID(); val v3 = UUID.randomUUID()
+        assertFailsWith<org.stuvvion.management.shared.domain.exception.NotFoundException> { apps.changePlan(owner, "stuvgraph", v2, false, client) } // sin suscripción
+        apps.subscribe(owner, "stuvgraph", v1, client)
+        assertEquals(v2, apps.changePlan(owner, "stuvgraph", v2, true, client).subscription?.planVersionId)
+        assertEquals(v3, apps.changePlan(owner, "stuvgraph", v3, false, client).subscription?.pendingPlanVersionId)
+    }
+
     @Test fun `sso code is single use, short lived and bound to one app`() = runTest {
         val owner = registerAndVerify()
         apps.subscribe(owner, "stuvgraph", UUID.randomUUID(), client)

@@ -17,4 +17,12 @@ interface TenantSubscriptionsApi {
     suspend fun subscribe(
         organizationId: UUID, appKey: String, planVersionId: UUID, trialDays: Int, actorId: String, correlationId: String?,
     ): TenantSubscriptionView
+
+    /**
+     * Cambia el plan de la suscripción viva de [appKey]. [immediately] = true aplica ya; false lo programa para el final del período
+     * (requiere período vigente). Falla si no hay suscripción viva, si el plan es de otra app o si ya es el plan actual.
+     */
+    suspend fun changePlan(
+        organizationId: UUID, appKey: String, planVersionId: UUID, immediately: Boolean, actorId: String, correlationId: String?,
+    ): TenantSubscriptionView
 }

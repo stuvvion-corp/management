@@ -22,7 +22,7 @@ Públicos (rate limit por IP; respuestas genéricas): `POST /tenant/auth/registe
 `login`, `refresh` (rotación con detección de reutilización), `forgot-password`, `reset-password` (también acepta el token de invitación).
 
 Autenticados: `POST /tenant/auth/logout`, `GET /tenant/me`, `PUT /tenant/me/password`, `GET|POST /tenant/members` (solo OWNER verificado),
-`GET /tenant/apps`, `POST /tenant/apps/{appKey}/subscribe {planVersionId}`, `POST /tenant/apps/{appKey}/launch` (cuerpo opcional `{state}`: lo genera la app al iniciar el login y vuelve en la URL, anti login-CSRF).
+`GET /tenant/apps`, `POST /tenant/apps/{appKey}/subscribe {planVersionId}`, `POST /tenant/apps/{appKey}/change-plan {planVersionId, immediately=false}` (solo propietario con correo verificado; `immediately=false` programa el cambio para el final del período y la suscripción devuelve `pendingPlanVersionId`; sin suscripción viva → 404), `POST /tenant/apps/{appKey}/launch` (cuerpo opcional `{state}`: lo genera la app al iniciar el login y vuelve en la URL, anti login-CSRF).
 Cuotas, planes y facturas: los endpoints existentes `/entitlements`, `/usage`, `/plans`, `/invoices` con el mismo token (el panel del cliente los consume).
 
 ## Una app = una suscripción = un acceso

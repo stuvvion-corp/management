@@ -93,6 +93,7 @@ class SecurityConfig {
                 ex.pathMatchers("/api/v1/tenant/members", "/api/v1/tenant/members/**").hasAuthority("SCOPE_tenant:members:manage")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/tenant/apps").hasAuthority("SCOPE_tenant:profile")
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/tenant/apps/*/subscribe").hasAuthority("SCOPE_tenant:subscribe")
+                ex.pathMatchers(HttpMethod.POST, "/api/v1/tenant/apps/*/change-plan").hasAuthority("SCOPE_tenant:subscribe")
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/tenant/apps/*/launch").hasAuthority("SCOPE_tenant:launch")
                 // Token endpoint for first-party service accounts (client_credentials). Public by design; limited per client and per IP.
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/oauth/token").permitAll()

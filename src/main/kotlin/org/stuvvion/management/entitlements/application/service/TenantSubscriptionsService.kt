@@ -5,7 +5,10 @@ import java.util.UUID
 import org.stuvvion.management.entitlements.api.TenantSubscriptionsApi
 import org.stuvvion.management.entitlements.api.model.TenantSubscriptionView
 import org.stuvvion.management.entitlements.application.command.AssignSubscriptionCommand
+import org.stuvvion.management.entitlements.application.command.ChangePlanCommand
+import org.stuvvion.management.entitlements.application.command.ChangeTiming
 import org.stuvvion.management.entitlements.application.port.input.AssignSubscription
+import org.stuvvion.management.entitlements.application.port.input.ChangeSubscriptionPlan
 import org.stuvvion.management.entitlements.application.port.output.SubscriptionRepository
 import org.stuvvion.management.entitlements.domain.model.Subscription
 import org.stuvvion.management.plans.api.PlanCatalogApi
@@ -18,6 +21,7 @@ import org.stuvvion.management.shared.domain.model.ActorType
 class TenantSubscriptionsService(
     private val subscriptions: SubscriptionRepository,
     private val assign: AssignSubscription,
+    private val change: ChangeSubscriptionPlan,
     private val plans: PlanCatalogApi,
     private val pricing: PlanPricingApi,
     private val clock: Clock,
@@ -44,9 +48,24 @@ class TenantSubscriptionsService(
         return saved.toView()
     }
 
+    override suspend fun changePlan(
+        organizationId: UUID, appKey: String, planVersionId: UUID, immediately: Boolean, actorId: String, correlationId: String?,
+    ): TenantSubscriptionView {
+        val plan = plans.findAssignable(planVersionId, organizationId) ?: throw NotFoundException("plan version")
+        if (plan.appKey != appKey) throw InvalidInputException("the plan belongs to a different application")
+        val current = subscriptions.findLive(organizationId, appKey) ?: throw NotFoundException("subscription")
+        val saved = change.change(
+            organizationId, current.id,
+            ChangePlanCommand(planVersionId, if (immediately) ChangeTiming.NOW else ChangeTiming.PERIOD_END, current.version),
+            Actor(actorId, ActorType.PLATFORM_USER), correlationId,
+        )
+        return saved.toView()
+    }
+
     private fun Subscription.toView() = TenantSubscriptionView(
         subscriptionId = id, appKey = appKey, planVersionId = planVersionId,
         status = effectiveStatus(clock.instant()).name, periodEnd = periodEnd, trialEnd = trialEnd, cancelAtPeriodEnd = cancelAtPeriodEnd,
+        pendingPlanVersionId = pendingPlanVersionId,
     )
 
     private companion object {

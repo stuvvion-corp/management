@@ -114,7 +114,7 @@ class TenantAuthWiringConfig {
     @Bean
     fun tenantSubscriptionsApi(
         db: DatabaseClient, assign: EntitlementService, plans: PlanCatalogApi, pricing: PlanPricingApi, clock: Clock,
-    ): TenantSubscriptionsApi = TenantSubscriptionsService(R2dbcSubscriptionRepository(db), assign, plans, pricing, clock)
+    ): TenantSubscriptionsApi = TenantSubscriptionsService(R2dbcSubscriptionRepository(db), assign, assign, plans, pricing, clock)
 
     @Bean
     fun tenantRegistrationService(

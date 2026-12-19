@@ -59,6 +59,16 @@ class TenantAppAccessService(
         return TenantAppView(app.appKey, app.name, app.kind, sub, launchable = sub.grantsAccess && appKey in settings.appLaunchUrls)
     }
 
+    override suspend fun changePlan(userId: UUID, appKey: String, planVersionId: UUID, immediately: Boolean, client: TenantClientInfo): TenantAppView {
+        val user = activeUser(userId)
+        if (user.role != TenantRole.OWNER) throw ForbiddenOperationException("only the owner can change the plan")
+        if (!user.emailVerified) throw ForbiddenOperationException("verify your email first")
+        val app = applications.listActive().firstOrNull { it.appKey == appKey } ?: throw NotFoundException("application")
+        val sub = subscriptions.changePlan(user.organizationId, appKey, planVersionId, immediately, "tenant-user:${user.id}", client.correlationId)
+        audit.record(user.id, user.organizationId, "tenant.change_plan", AuditOutcome.SUCCESS, client, mapOf("appKey" to appKey, "planVersionId" to planVersionId.toString(), "immediately" to immediately.toString()))
+        return TenantAppView(app.appKey, app.name, app.kind, sub, launchable = sub.grantsAccess && appKey in settings.appLaunchUrls)
+    }
+
     override suspend fun launch(userId: UUID, appKey: String, client: TenantClientInfo, state: String?): LaunchGrant {
         if (state != null && !STATE.matches(state)) throw InvalidInputException("invalid state")
         val user = activeUser(userId)
