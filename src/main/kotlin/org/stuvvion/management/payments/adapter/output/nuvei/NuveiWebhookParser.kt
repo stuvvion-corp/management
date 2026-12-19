@@ -1,6 +1,11 @@
 package org.stuvvion.management.payments.adapter.output.nuvei
 
 import java.util.UUID
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.stuvvion.management.payments.application.command.WebhookRequest
 import org.stuvvion.management.payments.application.port.output.WebhookParser
 import org.stuvvion.management.payments.domain.model.PaymentProvider
@@ -10,28 +15,37 @@ import org.stuvvion.management.payments.domain.model.WebhookParse
 import org.stuvvion.management.payments.domain.service.MinorUnits
 
 /**
- * DMN de Nuvei. Se autentica con advanceResponseChecksum. Estados: Status APPROVED/SUCCESS (+ ppp_status OK) = pagado; DECLINED/ERROR = intento
- * rechazado (el cliente puede reintentar); PENDING/UPDATE = se ignoran. [VERIFICAR] método/formato de entrega del DMN y la semántica de SUCCESS.
+ * Webhook de Nuvei Ecuador (Paymentez): POST JSON. Se autentica con `transaction.stoken`.
+ * Pagado = status 1 + status_detail 3 (única validación de aprobado según Nuvei). status 4 = rechazado (el cliente puede reintentar en el enlace),
+ * status 5 = expirado. Reembolsos (status_detail 7/34), pendientes y el resto se ignoran.
  */
-class NuveiWebhookParser(private val secretKey: String, private val hash: NuveiHash) : WebhookParser {
+class NuveiWebhookParser(private val appCode: String, private val appKey: String) : WebhookParser {
     override val provider = PaymentProvider.NUVEI
 
     override fun parse(request: WebhookRequest): WebhookParse {
-        val p = request.params.mapKeys { it.key.lowercase() }
-        val received = p["advanceresponsechecksum"] ?: return WebhookParse.Rejected
-        if (secretKey.isBlank() || !NuveiChecksums.constantTimeEquals(NuveiChecksums.dmn(secretKey, p, hash), received)) return WebhookParse.Rejected
+        if (appCode.isBlank() || appKey.isBlank()) return WebhookParse.Rejected
+        val root = try { Json.parseToJsonElement(request.body).jsonObject } catch (_: Exception) { return WebhookParse.Rejected }
+        val tx = root["transaction"] as? JsonObject ?: return WebhookParse.Rejected
+        val id = tx.str("id") ?: return WebhookParse.Rejected
+        val stoken = tx.str("stoken") ?: return WebhookParse.Rejected
+        val userId = (root["user"] as? JsonObject)?.str("id") ?: return WebhookParse.Rejected
+        if (tx.str("application_code") != appCode) return WebhookParse.Rejected
+        if (!NuveiAuth.constantTimeEquals(NuveiAuth.stoken(id, appCode, userId, appKey), stoken)) return WebhookParse.Rejected
 
-        val status = p["status"]?.uppercase() ?: return WebhookParse.Ignored
-        val pppStatus = p["ppp_status"]?.uppercase()
+        val status = tx.str("status")?.toIntOrNull() ?: return WebhookParse.Ignored
+        val detail = tx.str("status_detail")?.toIntOrNull()
         val outcome = when {
-            (status == "APPROVED" || status == "SUCCESS") && (pppStatus == null || pppStatus == "OK") -> WebhookOutcome.SUCCEEDED
-            status == "DECLINED" || status == "ERROR" || pppStatus == "FAIL" -> WebhookOutcome.DECLINED
+            status == 1 && detail == 3 -> WebhookOutcome.SUCCEEDED
+            status == 4 -> WebhookOutcome.DECLINED
+            status == 5 -> WebhookOutcome.EXPIRED
             else -> return WebhookParse.Ignored
         }
-        val paymentId = p["merchant_unique_id"]?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: return WebhookParse.Ignored
-        val currency = p["currency"]
-        val amount = p["totalamount"]?.let { a -> currency?.let { MinorUnits.toMinor(a, it) } }
-        val reference = p["transactionid"]?.takeIf { it.isNotBlank() } ?: p["ppp_transactionid"]
-        return WebhookParse.Verified(ProviderEvent(paymentId, outcome, reference, amount, currency))
+        val paymentId = tx.str("dev_reference")?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: return WebhookParse.Ignored
+        // Ecuador cobra en USD (2 decimales). Un importe ilegible en un pago aprobado nunca se da por bueno.
+        val amount = tx.str("amount")?.let { MinorUnits.toMinor(it, "USD") }
+        if (outcome == WebhookOutcome.SUCCEEDED && amount == null) return WebhookParse.Ignored
+        return WebhookParse.Verified(ProviderEvent(paymentId, outcome, id, amount, null))
     }
+
+    private fun JsonObject.str(k: String): String? = this[k]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }?.takeIf { it.isNotBlank() }
 }

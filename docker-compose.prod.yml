@@ -82,16 +82,13 @@ services:
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       NUVEI_ENABLED: ${NUVEI_ENABLED:-false}
-      NUVEI_MERCHANT_ID: ${NUVEI_MERCHANT_ID:-}
-      NUVEI_MERCHANT_SITE_ID: ${NUVEI_MERCHANT_SITE_ID:-}
-      NUVEI_SECRET_KEY: ${NUVEI_SECRET_KEY:-}
-      # The default below is the Nuvei TEST page: override it before enabling Nuvei
-      NUVEI_PAYMENT_PAGE_URL: ${NUVEI_PAYMENT_PAGE_URL:-https://ppp-test.nuvei.com/ppp/purchase.do}
-      NUVEI_NOTIFY_URL: ${NUVEI_NOTIFY_URL:-}
-      NUVEI_DEFAULT_COUNTRY: ${NUVEI_DEFAULT_COUNTRY:-EC}
+      # Nuvei Ecuador = Paymentez. Defaults are the STAGING hosts: set the production ones Nuvei gives you before going live.
+      NUVEI_APP_CODE: ${NUVEI_APP_CODE:-}
+      NUVEI_APP_KEY: ${NUVEI_APP_KEY:-}
+      NUVEI_LINK_TO_PAY_BASE_URL: ${NUVEI_LINK_TO_PAY_BASE_URL:-https://noccapi-stg.paymentez.com}
+      NUVEI_CARDS_BASE_URL: ${NUVEI_CARDS_BASE_URL:-https://ccapi-stg.paymentez.com}
+      NUVEI_VAT_PERCENT: ${NUVEI_VAT_PERCENT:-15}
       NUVEI_FALLBACK_EMAIL: ${NUVEI_FALLBACK_EMAIL:-}
-      NUVEI_HASH: ${NUVEI_HASH:-SHA-256}
-      NUVEI_CHECKSUM_INCLUDE_ITEM_NAMES: ${NUVEI_CHECKSUM_INCLUDE_ITEM_NAMES:-true}
       IMPERSONATION_REQUIRE_APPROVAL: ${IMPERSONATION_REQUIRE_APPROVAL:-true}
       IMPERSONATION_PROTECTED_SUBJECTS: ${IMPERSONATION_PROTECTED_SUBJECTS:-}
       # Built-in administrator authentication (required in production)

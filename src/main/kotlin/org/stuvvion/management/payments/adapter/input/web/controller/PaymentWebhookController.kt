@@ -1,15 +1,12 @@
 package org.stuvvion.management.payments.adapter.input.web.controller
 
-import kotlinx.coroutines.reactor.awaitSingle
 import org.slf4j.LoggerFactory
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
-import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.PostMapping
-import org.springframework.web.bind.annotation.RequestMethod
+import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
-import org.springframework.web.server.ServerWebExchange
 import org.stuvvion.management.payments.application.command.WebhookRequest
 import org.stuvvion.management.payments.application.port.input.ProcessWebhook
 import org.stuvvion.management.payments.application.result.WebhookResult
@@ -28,13 +25,10 @@ class PaymentWebhookController(private val webhooks: ProcessWebhook) {
     suspend fun stripe(@RequestHeader("Stripe-Signature", required = false) signature: String?, @RequestBody body: String): ResponseEntity<String> =
         respond(PaymentProvider.STRIPE, WebhookRequest(signature?.let { mapOf("stripe-signature" to it) } ?: emptyMap(), emptyMap(), body))
 
-    @RequestMapping("/nuvei", method = [RequestMethod.GET, RequestMethod.POST])
-    suspend fun nuvei(exchange: ServerWebExchange): ResponseEntity<String> {
-        val params = LinkedHashMap<String, String>()
-        params.putAll(exchange.request.queryParams.toSingleValueMap())
-        params.putAll(exchange.formData.awaitSingle().toSingleValueMap()) // vacío si el cuerpo no es application/x-www-form-urlencoded
-        return respond(PaymentProvider.NUVEI, WebhookRequest(emptyMap(), params, ""))
-    }
+    /** Nuvei Ecuador (Paymentez) envía un POST JSON; el parser valida `transaction.stoken` sobre el cuerpo crudo. */
+    @PostMapping("/nuvei")
+    suspend fun nuvei(@RequestBody(required = false) body: String?): ResponseEntity<String> =
+        respond(PaymentProvider.NUVEI, WebhookRequest(emptyMap(), emptyMap(), body.orEmpty()))
 
     private suspend fun respond(provider: PaymentProvider, request: WebhookRequest): ResponseEntity<String> =
         when (webhooks.process(provider, request)) {

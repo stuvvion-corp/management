@@ -932,7 +932,7 @@ Rotating the value in `.env` does not change what already exists in running serv
 | `ADMIN_JWT_PRIVATE_KEY` | Restart Management | Invalidates all issued administrator tokens; users must log in again |
 | `ADMIN_MFA_ENCRYPTION_KEY` | Rotate only if no administrator has 2FA enrolled, or re-enroll afterwards | **Existing TOTP secrets become unreadable** |
 | `RESEND_API_KEY`, `SMTP_PASSWORD` | Revoke the key in Resend, create a new one, set it in **both** variables | Mail not sent until updated |
-| `STRIPE_*`, `NUVEI_SECRET_KEY` | Rotate at the provider and paste the new value | Payments and webhooks fail until updated |
+| `STRIPE_*`, `NUVEI_APP_KEY` | Rotate at the provider and paste the new value | Payments and webhooks fail until updated |
 
 Rules:
 - Use different values per environment; never copy a `.env` between dev and production.

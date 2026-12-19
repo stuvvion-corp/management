@@ -21,7 +21,8 @@ import org.stuvvion.management.payments.adapter.input.scheduler.PaymentNotificat
 import org.stuvvion.management.payments.adapter.input.scheduler.PaymentReconciliationScheduler
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiCheckoutGateway
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiConfig
-import org.stuvvion.management.payments.adapter.output.nuvei.NuveiHash
+import org.stuvvion.management.payments.adapter.output.nuvei.NuveiHttp
+import org.stuvvion.management.payments.adapter.output.nuvei.NuveiRefundGateway
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiWebhookParser
 import org.stuvvion.management.payments.adapter.output.persistence.R2dbcPaymentRepository
 import org.stuvvion.management.payments.adapter.output.persistence.R2dbcSettlementPaymentLookup
@@ -77,15 +78,12 @@ class PaymentsWiringConfig {
         @Value("\${management.payments.stripe.api-version:}") stripeApiVersion: String,
         @Value("\${management.payments.stripe.tolerance:PT5M}") tolerance: Duration,
         @Value("\${management.payments.nuvei.enabled:false}") nuveiEnabled: Boolean,
-        @Value("\${management.payments.nuvei.merchant-id:}") nuveiMerchantId: String,
-        @Value("\${management.payments.nuvei.merchant-site-id:}") nuveiSiteId: String,
-        @Value("\${management.payments.nuvei.secret-key:}") nuveiSecret: String,
-        @Value("\${management.payments.nuvei.payment-page-url:https://ppp-test.nuvei.com/ppp/purchase.do}") nuveiPageUrl: String,
-        @Value("\${management.payments.nuvei.notify-url:}") nuveiNotifyUrl: String,
-        @Value("\${management.payments.nuvei.default-country:EC}") nuveiCountry: String,
+        @Value("\${management.payments.nuvei.app-code:}") nuveiAppCode: String,
+        @Value("\${management.payments.nuvei.app-key:}") nuveiAppKey: String,
+        @Value("\${management.payments.nuvei.link-to-pay-base-url:https://noccapi-stg.paymentez.com}") nuveiLtpUrl: String,
+        @Value("\${management.payments.nuvei.cards-base-url:https://ccapi-stg.paymentez.com}") nuveiCardsUrl: String,
+        @Value("\${management.payments.nuvei.vat-percent:15}") nuveiVat: java.math.BigDecimal,
         @Value("\${management.payments.nuvei.fallback-email:}") nuveiFallbackEmail: String,
-        @Value("\${management.payments.nuvei.hash:SHA-256}") nuveiHash: String,
-        @Value("\${management.payments.nuvei.checksum-include-item-names:true}") nuveiItemNames: Boolean,
     ): PaymentProviders {
         val gateways = mutableListOf<CheckoutGateway>()
         val parsers = mutableListOf<WebhookParser>()
@@ -103,13 +101,12 @@ class PaymentsWiringConfig {
                 parsers += StripeWebhookParser(stripeWebhookSecret, tolerance.seconds, clock)
             }
             if (nuveiEnabled) {
-                check(nuveiMerchantId.isNotBlank() && nuveiSiteId.isNotBlank() && nuveiSecret.isNotBlank() && nuveiNotifyUrl.isNotBlank()) {
-                    "nuvei merchant-id, merchant-site-id, secret-key and notify-url are required"
-                }
-                val hash = NuveiHash(nuveiHash)
-                gateways += NuveiCheckoutGateway(NuveiConfig(nuveiMerchantId, nuveiSiteId, nuveiSecret, nuveiPageUrl, nuveiNotifyUrl, nuveiCountry,
-                    nuveiFallbackEmail.ifBlank { null }, hash, nuveiItemNames))
-                parsers += NuveiWebhookParser(nuveiSecret, hash)
+                check(nuveiAppCode.isNotBlank() && nuveiAppKey.isNotBlank()) { "nuvei app-code and app-key are required" }
+                val cfg = NuveiConfig(nuveiAppCode, nuveiAppKey, nuveiLtpUrl, nuveiCardsUrl, nuveiVat, nuveiFallbackEmail.ifBlank { null })
+                val http = NuveiHttp(WebClient.builder().build(), cfg, clock)
+                gateways += NuveiCheckoutGateway(http, cfg)
+                refundGateways += NuveiRefundGateway(http, cfg)
+                parsers += NuveiWebhookParser(nuveiAppCode, nuveiAppKey)
             }
         }
         val default = gateways.map { it.provider }.let { enabledProviders ->
