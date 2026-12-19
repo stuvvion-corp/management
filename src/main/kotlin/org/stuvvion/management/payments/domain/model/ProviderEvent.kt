@@ -9,4 +9,5 @@ data class ProviderEvent(
     val providerReference: String?,
     val amountMinor: Long?,
     val currency: String?,
+    val authorizationCode: String? = null,
 )

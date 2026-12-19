@@ -28,6 +28,7 @@ class R2dbcPaymentRepository(private val db: DatabaseClient) : PaymentRepository
                 .bind("ref", payment.referenceId).bind("org", payment.organizationId).bind("amount", payment.amountMinor)
                 .bind("cur", payment.currency).bind("descr", payment.description).bind("status", payment.status.name)
                 .bind("cat", payment.createdAt.atOffset(ZoneOffset.UTC))
+                .let { s -> payment.payerEmail?.let { s.bind("pem", it) } ?: s.bindNull("pem", String::class.java) }
                 .fetch().awaitRowsUpdated()
         } catch (e: DuplicateKeyException) {
             throw ConflictException("a checkout is already open for this item")
@@ -47,6 +48,7 @@ class R2dbcPaymentRepository(private val db: DatabaseClient) : PaymentRepository
         spec = payment.providerSessionId?.let { spec.bind("sid", it) } ?: spec.bindNull("sid", String::class.java)
         spec = payment.providerReference?.let { spec.bind("pref", it) } ?: spec.bindNull("pref", String::class.java)
         spec = payment.checkoutUrl?.let { spec.bind("url", it) } ?: spec.bindNull("url", String::class.java)
+        spec = payment.authorizationCode?.let { spec.bind("acode", it) } ?: spec.bindNull("acode", String::class.java)
         spec = payment.settledAt?.let { spec.bind("sat", it.atOffset(ZoneOffset.UTC)) } ?: spec.bindNull("sat", OffsetDateTime::class.java)
         return spec.map { row, _ -> row.toPayment() }.awaitOneOrNull()
     }
@@ -54,6 +56,14 @@ class R2dbcPaymentRepository(private val db: DatabaseClient) : PaymentRepository
     override suspend fun markNotified(id: UUID, now: Instant): Boolean =
         db.sql("UPDATE payments.payment SET notified_at = :now WHERE id = :id AND notified_at IS NULL")
             .bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", id).fetch().awaitRowsUpdated() > 0
+
+    override suspend fun markReceiptSent(id: UUID, now: Instant): Boolean =
+        db.sql("UPDATE payments.payment SET receipt_sent_at = :now WHERE id = :id AND receipt_sent_at IS NULL")
+            .bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", id).fetch().awaitRowsUpdated() > 0
+
+    override suspend fun listReceiptPending(settledBefore: Instant, limit: Int): List<Payment> =
+        db.sql("$SELECT WHERE receipt_sent_at IS NULL AND status = 'SUCCEEDED' AND payer_email IS NOT NULL AND settled_at < :before ORDER BY settled_at LIMIT :limit")
+            .bind("before", settledBefore.atOffset(ZoneOffset.UTC)).bind("limit", limit).map { row, _ -> row.toPayment() }.flow().toList()
 
     override suspend fun listUnnotified(finalBefore: Instant, limit: Int): List<Payment> =
         db.sql("$SELECT WHERE notified_at IS NULL AND status <> 'PENDING' AND settled_at < :before ORDER BY settled_at LIMIT :limit")
@@ -97,15 +107,18 @@ class R2dbcPaymentRepository(private val db: DatabaseClient) : PaymentRepository
         settledAt = get("settled_at", OffsetDateTime::class.java)?.toInstant(),
         notifiedAt = get("notified_at", OffsetDateTime::class.java)?.toInstant(),
         version = get("version", Long::class.javaObjectType)!!,
+        payerEmail = get("payer_email", String::class.java),
+        authorizationCode = get("authorization_code", String::class.java),
+        receiptSentAt = get("receipt_sent_at", OffsetDateTime::class.java)?.toInstant(),
     )
 
     private companion object {
         const val COLUMNS = "id, provider, purpose, reference_id, organization_id, amount_minor, currency, description, status, provider_session_id, " +
-            "provider_reference, checkout_url, created_at, updated_at, settled_at, notified_at, version"
+            "provider_reference, checkout_url, created_at, updated_at, settled_at, notified_at, version, payer_email, authorization_code, receipt_sent_at"
         const val SELECT = "SELECT $COLUMNS FROM payments.payment"
         const val INSERT = "INSERT INTO payments.payment (id, provider, purpose, reference_id, organization_id, amount_minor, currency, description, status, " +
-            "created_at, updated_at, version) VALUES (:id, :provider, :purpose, :ref, :org, :amount, :cur, :descr, :status, :cat, :cat, 0)"
+            "created_at, updated_at, version, payer_email) VALUES (:id, :provider, :purpose, :ref, :org, :amount, :cur, :descr, :status, :cat, :cat, 0, :pem)"
         const val UPDATE = "UPDATE payments.payment SET status = :status, provider_session_id = :sid, provider_reference = :pref, checkout_url = :url, " +
-            "settled_at = :sat, updated_at = :uat, version = version + 1 WHERE id = :id AND version = :expected RETURNING $COLUMNS"
+            "authorization_code = COALESCE(:acode, authorization_code), settled_at = :sat, updated_at = :uat, version = version + 1 WHERE id = :id AND version = :expected RETURNING $COLUMNS"
     }
 }

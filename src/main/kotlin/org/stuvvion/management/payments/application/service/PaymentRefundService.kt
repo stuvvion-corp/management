@@ -1,6 +1,7 @@
 package org.stuvvion.management.payments.application.service
 
 import java.time.Clock
+import java.time.Duration
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import org.stuvvion.management.approvals.api.ApprovalApi
@@ -39,6 +40,8 @@ class PaymentRefundService(
     private val audit: AuditRecorder,
     private val tx: TransactionRunner,
     private val clock: Clock,
+    /** Plazo máximo desde el cobro para reembolsar (≤ 48 h: ventana para anular la factura ante el SRI). */
+    private val refundWindow: Duration = Duration.ofHours(48),
 ) : RefundPayment, ConfirmManualRefund {
 
     private val gatewayByProvider = gateways.associateBy { it.provider }
@@ -52,6 +55,11 @@ class PaymentRefundService(
             refunds.findByKey(payment.id, key)?.let { existing ->
                 if (command.amountMinor != null && command.amountMinor != existing.amountMinor) throw ConflictException("requestKey was already used with another amount")
                 return@inTransaction Triple(existing, payment, false)
+            }
+            payment.settledAt?.let { settled ->
+                if (now().isAfter(settled.plus(refundWindow))) {
+                    throw ConflictException("the refund window (${refundWindow.toHours()} h from the payment) has elapsed: cancel the invoice and issue a credit note instead")
+                }
             }
             val approvalId = command.approvalId ?: throw InvalidInputException("approvalId is required")
             val amount = RefundRules.resolveAmount(payment, command.amountMinor, refunds.committedTotal(payment.id))

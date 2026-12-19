@@ -44,7 +44,7 @@ class NuveiWebhookParser(private val appCode: String, private val appKey: String
         // Ecuador cobra en USD (2 decimales). Un importe ilegible en un pago aprobado nunca se da por bueno.
         val amount = tx.str("amount")?.let { MinorUnits.toMinor(it, "USD") }
         if (outcome == WebhookOutcome.SUCCEEDED && amount == null) return WebhookParse.Ignored
-        return WebhookParse.Verified(ProviderEvent(paymentId, outcome, id, amount, null))
+        return WebhookParse.Verified(ProviderEvent(paymentId, outcome, id, amount, null, tx.str("authorization_code")?.take(64)))
     }
 
     private fun JsonObject.str(k: String): String? = this[k]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }?.takeIf { it.isNotBlank() }

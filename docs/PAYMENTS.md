@@ -52,7 +52,7 @@ payments: PENDING → SUCCEEDED | EXPIRED  → avisa a integraciones (instalaci�
 
 ## `[VERIFICAR]` (no confirmado contra documentación oficial/sandbox)
 - **Stripe:** el algoritmo de `Stripe-Signature` (t=, v1=, HMAC-SHA256 de `t.cuerpo`) se implementó de memoria (la página de webhooks no se pudo consultar); validar con `stripe listen`/evento de prueba. Los parámetros de creación de la sesión sí se contrastaron con la referencia de la API.
-- **Nuvei (Paymentez):** esquema de `Auth-Token`, `init_order`, `stoken` y refund tomados de https://developers.paymentez.com/api/ (consultado 2026-12-19), probado solo con pruebas unitarias; **no se ha ejecutado contra staging**. `[VERIFICAR]` en staging: que el refund de tarjeta (`ccapi /v2/transaction/refund/`) acepte transacciones creadas por Link to Pay, que `vat` se interprete como IVA incluido en el total y el formato real del webhook (JSON).
+- **Nuvei (Paymentez) — validado contra STAGING el 2026-12-19** (credenciales de prueba, sin guardarlas): `init_order` con `vat`/`taxable_amount` aceptado y el importe se interpreta **con IVA incluido** (total 115 = 100 + 15); pago con la tarjeta de prueba aprobado (`status success`, `status_detail 3`, `authorization_code` presente); reembolso total de esa transacción de Link to Pay con `POST ccapi /v2/transaction/refund/` correcto y la consulta posterior muestra `status_detail 7`; un segundo reembolso devuelve HTTP 200 con `status: failure` (`Invalid Status`), por eso el adaptador consulta antes de llamar. **NO verificado:** el formato exacto del webhook real (staging no puede llamar a nuestro servidor desde aquí; el `stoken` se probó solo con el ejemplo de la documentación) — validarlo con el primer callback real.
 - Respuesta esperada por Nuvei a los DMN de pago y política de reintentos: no documentadas; se responde `200 OK`.
 - Una carrera de doble solicitud dentro de la transacción de instalación puede abortar esa transacción (se reintenta); el caso normal está cubierto por la consulta previa.
 
@@ -66,6 +66,11 @@ payments: PENDING → SUCCEEDED | EXPIRED  → avisa a integraciones (instalaci�
 - Un reembolso **no** cambia el estado de la factura ni de la instalación (decisión comercial aparte).
 - Auditoría: `payment.refund.requested|succeeded|failed|manual_required|manual_confirmed`.
 - Consulta: `GET /api/v1/platform/payments` (filtros `organizationId`, `status`, `provider`, `olderThanMinutes`, `cursor`, `limit`), `/{id}`, `/{id}/refunds` (scope `payments:read`: soporte, facturación y admin).
+
+## Comprobante al cliente y reembolsos (Nuvei Ecuador)
+- **Comprobante:** tras un pago aprobado se envía al correo del pagador (el de la solicitud de cobro) un correo de marca con descripción, importe, fecha, **ID de transacción** y **código de autorización** (requisito de Nuvei). El `authorization_code` llega en el webhook y se guarda en `payments.payment` (V31). Un fallo de correo no rechaza el webhook: el planificador de reintentos lo reenvía (`receipt_sent_at` garantiza un solo envío).
+- **Ventana de reembolso:** `PAYMENTS_REFUND_WINDOW` (por defecto y máximo **48 h** desde el pago): es el plazo para anular la factura ante el SRI. Pasado el plazo la solicitud se rechaza (sin gastar la aprobación) y debe resolverse con anulación de factura / nota de crédito.
+- **Reembolso sin idempotencia:** Paymentez no tiene clave de idempotencia. Solo se reembolsa el **total**; antes y después del `POST /v2/transaction/refund/` se consulta `GET /v2/transaction/{id}` (`status_detail 7` = reembolsada): ya reembolsada → éxito sin repetir la llamada; resultado desconocido (5xx/timeout) → `PENDING` con el id de transacción y el conciliador lo resuelve (reembolsada → `SUCCEEDED`; sigue aprobada pasados los minutos de `reconcile-after` → `FAILED refund_not_applied` para solicitar otro). Los parciales se rechazan (`partial_refund_not_supported`).
 
 ## Conciliación automática
 `PaymentReconciliationScheduler` (cada `management.payments.reconcile-interval`, 10 min) revisa cobros `PENDING` con más de `management.payments.reconcile-after` (15 min):

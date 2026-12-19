@@ -15,5 +15,9 @@ interface PaymentRepository {
     suspend fun listUnnotified(finalBefore: Instant, limit: Int): List<Payment>
     /** PENDING creados antes de [createdBefore] (candidatos a conciliar). */
     suspend fun listStalePending(createdBefore: Instant, limit: Int): List<Payment>
+    /** Marca el comprobante como enviado (una sola vez). */
+    suspend fun markReceiptSent(id: UUID, now: Instant): Boolean
+    /** Cobros aprobados con correo y sin comprobante enviado, liquidados antes de [settledBefore]. */
+    suspend fun listReceiptPending(settledBefore: Instant, limit: Int): List<Payment>
     suspend fun list(query: org.stuvvion.management.payments.application.query.ListPaymentsQuery): List<Payment>
 }
