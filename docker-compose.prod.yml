@@ -89,6 +89,8 @@ services:
       NUVEI_CARDS_BASE_URL: ${NUVEI_CARDS_BASE_URL:-https://ccapi-stg.paymentez.com}
       NUVEI_VAT_PERCENT: ${NUVEI_VAT_PERCENT:-15}
       NUVEI_FALLBACK_EMAIL: ${NUVEI_FALLBACK_EMAIL:-}
+      # Plazo máximo para reembolsar (tope 48 h: ventana de anulación de la factura ante el SRI)
+      PAYMENTS_REFUND_WINDOW: ${PAYMENTS_REFUND_WINDOW:-PT48H}
       IMPERSONATION_REQUIRE_APPROVAL: ${IMPERSONATION_REQUIRE_APPROVAL:-true}
       IMPERSONATION_PROTECTED_SUBJECTS: ${IMPERSONATION_PROTECTED_SUBJECTS:-}
       # Built-in administrator authentication (required in production)

@@ -51,6 +51,8 @@ class PaymentRefundAndReconciliationTest {
         override suspend fun findOpen(purpose: PaymentPurpose, referenceId: UUID): Payment? = null
         override suspend fun update(payment: Payment, expectedVersion: Long) = payment.copy(version = expectedVersion + 1).also { rows[it.id] = it }
         override suspend fun markNotified(id: UUID, now: Instant) = true
+        override suspend fun markReceiptSent(id: UUID, now: Instant) = true
+        override suspend fun listReceiptPending(settledBefore: Instant, limit: Int) = emptyList<Payment>()
         override suspend fun listUnnotified(finalBefore: Instant, limit: Int) = emptyList<Payment>()
         override suspend fun listStalePending(createdBefore: Instant, limit: Int) = rows.values.filter { it.isOpen && it.createdAt < createdBefore }
         override suspend fun list(query: ListPaymentsQuery) = rows.values.toList()
@@ -154,6 +156,15 @@ class PaymentRefundAndReconciliationTest {
         fail = false
         val r = s.refund(cmd(p, approval = null), admin, null)
         assertEquals(RefundStatus.SUCCEEDED, r.status); assertEquals(1, refs.rows.size); assertEquals(1, approvals.consumed.size)
+    }
+
+    @Test fun `refund is refused after the 48 hour window and allowed inside it`() = runTest {
+        val gw = FakeRefundGateway { ProviderRefundResult(RefundOutcome.SUCCEEDED, "re_1", null) }
+        val late = paid().copy(settledAt = now.minusSeconds(49 * 3600))
+        try { service(late, gw).refund(cmd(late), admin, null); throw AssertionError("expected conflict") } catch (_: ConflictException) { }
+        assertEquals(0, gw.calls); assertEquals(0, approvals.consumed.size) // no se gasta la aprobación
+        val inside = paid().copy(settledAt = now.minusSeconds(47 * 3600))
+        assertEquals(RefundStatus.SUCCEEDED, service(inside, gw).refund(cmd(inside), admin, null).status)
     }
 
     @Test fun `a definitive provider rejection frees the amount for a new refund`() = runTest {

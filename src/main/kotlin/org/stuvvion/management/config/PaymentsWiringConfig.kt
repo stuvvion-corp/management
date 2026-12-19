@@ -19,6 +19,8 @@ import org.stuvvion.management.integrations.adapter.output.persistence.R2dbcInst
 import org.stuvvion.management.integrations.application.service.IntegrationPaymentSettlement
 import org.stuvvion.management.payments.adapter.input.scheduler.PaymentNotificationRetryScheduler
 import org.stuvvion.management.payments.adapter.input.scheduler.PaymentReconciliationScheduler
+import org.stuvvion.management.mail.api.MailSender
+import org.stuvvion.management.payments.adapter.output.mail.EmailPaymentReceiptSender
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiCheckoutGateway
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiConfig
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiHttp
@@ -37,6 +39,7 @@ import org.stuvvion.management.payments.adapter.output.stripe.StripeRefundGatewa
 import org.stuvvion.management.payments.adapter.output.stripe.StripeWebhookParser
 import org.stuvvion.management.payments.api.PaymentSettlementListener
 import org.stuvvion.management.payments.application.port.output.CheckoutGateway
+import org.stuvvion.management.payments.application.port.output.PaymentReceiptSender
 import org.stuvvion.management.payments.application.port.output.PaymentStatusGateway
 import org.stuvvion.management.payments.application.port.output.RefundGateway
 import org.stuvvion.management.payments.application.port.output.WebhookParser
@@ -120,13 +123,22 @@ class PaymentsWiringConfig {
         db: DatabaseClient, providers: PaymentProviders, listeners: List<PaymentSettlementListener>, audit: AuditRecorder, tx: TransactionRunner, clock: Clock,
         @Value("\${management.payments.success-url:}") successUrl: String,
         @Value("\${management.payments.cancel-url:}") cancelUrl: String,
-        @Value("\${management.payments.checkout-ttl:PT1H}") ttl: Duration,
+        @Value("\${management.payments.checkout-ttl:PT1H}") ttl: Duration, receipts: PaymentReceiptSender,
     ): PaymentService = PaymentService(R2dbcPaymentRepository(db), providers.checkout, providers.parsers, listeners, providers.defaultProvider,
-        ReturnUrls(successUrl, cancelUrl), ttl.coerceIn(MIN_TTL, MAX_TTL), audit, tx, clock)
+        ReturnUrls(successUrl, cancelUrl), ttl.coerceIn(MIN_TTL, MAX_TTL), audit, tx, clock, receipts)
+
+    /** Comprobante de pago por correo (remitente = el de los correos del portal de clientes). */
+    @Bean
+    fun paymentReceiptSender(mail: MailSender, @Value("\${management.tenantauth.mail-from:no-reply@localhost}") from: String): PaymentReceiptSender =
+        EmailPaymentReceiptSender(mail, from)
 
     @Bean
-    fun paymentRefundService(db: DatabaseClient, providers: PaymentProviders, approvals: ApprovalApi, audit: AuditRecorder, tx: TransactionRunner, clock: Clock) =
-        PaymentRefundService(R2dbcPaymentRepository(db), R2dbcRefundRepository(db), providers.refunds, approvals, audit, tx, clock)
+    fun paymentRefundService(
+        db: DatabaseClient, providers: PaymentProviders, approvals: ApprovalApi, audit: AuditRecorder, tx: TransactionRunner, clock: Clock,
+        @Value("\${management.payments.refund-window:PT48H}") refundWindow: Duration,
+    ) = PaymentRefundService(R2dbcPaymentRepository(db), R2dbcRefundRepository(db), providers.refunds, approvals, audit, tx, clock,
+        // Tope de 48 h: el reembolso debe caber en el plazo máximo para anular la factura ante el SRI.
+        refundWindow.coerceIn(Duration.ofHours(1), MAX_REFUND_WINDOW))
 
     @Bean
     fun paymentQueryService(db: DatabaseClient) = PaymentQueryService(R2dbcPaymentRepository(db), R2dbcRefundRepository(db))
@@ -150,6 +162,7 @@ class PaymentsWiringConfig {
     private companion object {
         val MIN_TTL: Duration = Duration.ofMinutes(30) // mínimo de Stripe para expires_at
         val MAX_TTL: Duration = Duration.ofHours(24)
+        val MAX_REFUND_WINDOW: Duration = Duration.ofHours(48)
     }
 
     @Bean

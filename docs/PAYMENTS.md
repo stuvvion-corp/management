@@ -67,6 +67,11 @@ payments: PENDING → SUCCEEDED | EXPIRED  → avisa a integraciones (instalaci�
 - Auditoría: `payment.refund.requested|succeeded|failed|manual_required|manual_confirmed`.
 - Consulta: `GET /api/v1/platform/payments` (filtros `organizationId`, `status`, `provider`, `olderThanMinutes`, `cursor`, `limit`), `/{id}`, `/{id}/refunds` (scope `payments:read`: soporte, facturación y admin).
 
+## Comprobante al cliente y reembolsos (Nuvei Ecuador)
+- **Comprobante:** tras un pago aprobado se envía al correo del pagador (el de la solicitud de cobro) un correo de marca con descripción, importe, fecha, **ID de transacción** y **código de autorización** (requisito de Nuvei). El `authorization_code` llega en el webhook y se guarda en `payments.payment` (V31). Un fallo de correo no rechaza el webhook: el planificador de reintentos lo reenvía (`receipt_sent_at` garantiza un solo envío).
+- **Ventana de reembolso:** `PAYMENTS_REFUND_WINDOW` (por defecto y máximo **48 h** desde el pago): es el plazo para anular la factura ante el SRI. Pasado el plazo la solicitud se rechaza (sin gastar la aprobación) y debe resolverse con anulación de factura / nota de crédito.
+- **Reembolso sin idempotencia:** Paymentez no tiene clave de idempotencia. Solo se reembolsa el **total**; antes y después del `POST /v2/transaction/refund/` se consulta `GET /v2/transaction/{id}` (`status_detail 7` = reembolsada): ya reembolsada → éxito sin repetir la llamada; resultado desconocido (5xx/timeout) → `PENDING` con el id de transacción y el conciliador lo resuelve (reembolsada → `SUCCEEDED`; sigue aprobada pasados los minutos de `reconcile-after` → `FAILED refund_not_applied` para solicitar otro). Los parciales se rechazan (`partial_refund_not_supported`).
+
 ## Conciliación automática
 `PaymentReconciliationScheduler` (cada `management.payments.reconcile-interval`, 10 min) revisa cobros `PENDING` con más de `management.payments.reconcile-after` (15 min):
 - **Stripe**: `GET /v1/checkout/sessions/{id}` → pagada ⇒ aplica el mismo evento que el webhook (idempotente); expirada ⇒ `EXPIRED`; abierta ⇒ no hace nada. También consulta reembolsos `PENDING` (`GET /v1/refunds/{id}`).

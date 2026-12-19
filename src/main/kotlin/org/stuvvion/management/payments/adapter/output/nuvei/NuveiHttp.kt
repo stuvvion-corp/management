@@ -21,5 +21,13 @@ class NuveiHttp(private val web: WebClient, private val config: NuveiConfig, pri
         }
     } catch (_: Exception) { throw PaymentProviderException("nuvei_unreachable") }
 
+    suspend fun get(url: String): Reply = try {
+        withTimeout(TIMEOUT.toMillis()) {
+            web.get().uri(url)
+                .headers { it.set("Auth-Token", NuveiAuth.token(config.appCode, config.appKey, clock.instant().epochSecond)) }
+                .exchangeToMono { r -> r.bodyToMono(String::class.java).defaultIfEmpty("").map { Reply(r.statusCode().value(), it) } }.awaitSingle()
+        }
+    } catch (_: Exception) { throw PaymentProviderException("nuvei_unreachable") }
+
     private companion object { val TIMEOUT: Duration = Duration.ofSeconds(15) }
 }

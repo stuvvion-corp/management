@@ -17,6 +17,7 @@ import org.stuvvion.management.payments.application.port.input.ApplyProviderEven
 import org.stuvvion.management.payments.application.port.input.ProcessWebhook
 import org.stuvvion.management.payments.application.port.input.RetryNotifications
 import org.stuvvion.management.payments.application.port.output.CheckoutGateway
+import org.stuvvion.management.payments.application.port.output.PaymentReceiptSender
 import org.stuvvion.management.payments.application.port.output.PaymentRepository
 import org.stuvvion.management.payments.application.port.output.WebhookParser
 import org.stuvvion.management.payments.application.result.WebhookResult
@@ -49,6 +50,7 @@ class PaymentService(
     private val audit: AuditRecorder,
     private val tx: TransactionRunner,
     private val clock: Clock,
+    private val receipts: PaymentReceiptSender? = null,
 ) : PaymentsApi, ProcessWebhook, RetryNotifications, ApplyProviderEvent {
 
     private val gatewayByProvider = gateways.associateBy { it.provider }
@@ -67,7 +69,7 @@ class PaymentService(
 
         val now = now()
         val opened = Payment.open(Uuid7.next(now), provider, request.purpose, request.referenceId, request.organizationId,
-            request.amountMinor, request.currency, request.description.trim(), now)
+            request.amountMinor, request.currency, request.description.trim(), now, request.payerEmail?.trim()?.takeIf { it.isNotEmpty() })
         val saved = try { payments.insert(opened) } catch (e: ConflictException) {
             // Carrera: otra solicitud abrió el cobro entre la consulta y la inserción.
             return reuse(payments.findOpen(request.purpose, request.referenceId) ?: throw e, request, provider)
@@ -134,7 +136,7 @@ class PaymentService(
                     null
                 }
                 else -> {
-                    val settled = payments.update(payment.settle(event.outcome, event.providerReference, now()), payment.version)
+                    val settled = payments.update(payment.settle(event.outcome, event.providerReference, now(), event.authorizationCode), payment.version)
                         ?: throw ConflictException("payment was modified concurrently") // el proveedor reintenta
                     record(actor, "payment.settled", settled, AuditOutcome.SUCCESS, mapOf("status" to settled.status.name))
                     settled
@@ -142,6 +144,7 @@ class PaymentService(
             }
         } ?: return WebhookResult.IGNORED
         notify(outcome)
+        sendReceipt(outcome)
         return WebhookResult.PROCESSED
     }
 
@@ -158,8 +161,16 @@ class PaymentService(
         payments.markNotified(payment.id, now())
     }
 
+    /** Comprobante al cliente tras un pago aprobado. Best-effort: un fallo de correo nunca rechaza el webhook; el planificador lo reintenta. */
+    private suspend fun sendReceipt(payment: Payment) {
+        val sender = receipts ?: return
+        if (payment.status != PaymentStatus.SUCCEEDED || payment.payerEmail == null || payment.receiptSentAt != null) return
+        try { if (sender.send(payment)) payments.markReceiptSent(payment.id, now()) } catch (_: Exception) { /* se reintenta en el siguiente ciclo */ }
+    }
+
     override suspend fun retry(): Int {
         var done = 0
+        if (receipts != null) for (p in payments.listReceiptPending(now().minusSeconds(RETRY_AFTER_SECONDS), RETRY_BATCH)) sendReceipt(p)
         for (p in payments.listUnnotified(now().minusSeconds(RETRY_AFTER_SECONDS), RETRY_BATCH)) {
             try { notify(p); done++ } catch (_: Exception) { /* se reintenta en el siguiente ciclo */ }
         }

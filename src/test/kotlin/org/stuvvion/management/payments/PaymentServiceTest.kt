@@ -8,6 +8,7 @@ import java.util.UUID
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.stuvvion.management.audit.api.model.AuditOutcome
@@ -53,6 +54,8 @@ class PaymentServiceTest {
             return payment.copy(version = expectedVersion + 1).also { rows[it.id] = it }
         }
         override suspend fun markNotified(id: UUID, now: Instant): Boolean { rows[id] = rows.getValue(id).copy(notifiedAt = now); return true }
+        override suspend fun markReceiptSent(id: UUID, now: Instant): Boolean { rows[id] = rows.getValue(id).copy(receiptSentAt = now); return true }
+        override suspend fun listReceiptPending(settledBefore: Instant, limit: Int) = rows.values.filter { it.status == PaymentStatus.SUCCEEDED && it.payerEmail != null && it.receiptSentAt == null }
         override suspend fun listUnnotified(finalBefore: Instant, limit: Int) = rows.values.filter { !it.isOpen && it.notifiedAt == null }
         override suspend fun listStalePending(createdBefore: Instant, limit: Int) = rows.values.filter { it.isOpen && it.createdAt < createdBefore }
         override suspend fun list(query: org.stuvvion.management.payments.application.query.ListPaymentsQuery) = rows.values.toList()
@@ -129,6 +132,27 @@ class PaymentServiceTest {
         assertEquals(PaymentStatus.SUCCEEDED, repo.rows.getValue(id).status); assertTrue(listener.seen.isEmpty())
         assertEquals(1, service.retry()); assertEquals(1, listener.seen.size)
         assertEquals(0, service.retry())
+    }
+
+    private class Receipts(var fail: Boolean = false) : org.stuvvion.management.payments.application.port.output.PaymentReceiptSender {
+        val sent = mutableListOf<Payment>()
+        override suspend fun send(payment: Payment): Boolean { if (fail) throw IllegalStateException("smtp down"); sent += payment; return true }
+    }
+
+    @Test fun `receipt carries the authorization code, is sent once and retried when mail fails`() = runTest {
+        val receipts = Receipts(fail = true)
+        val svc = PaymentService(repo, listOf(stripe), listOf(parser), listOf(listener), PaymentProvider.STRIPE, ReturnUrls("https://a/ok", "https://a/no"),
+            Duration.ofHours(1), audit, PassThroughTx, clock, receipts)
+        val id = svc.startCheckout(request().copy(payerEmail = "cliente@acme.com")).paymentId
+        parser.next = WebhookParse.Verified(ProviderEvent(id, WebhookOutcome.SUCCEEDED, "RB-1", 1500, "USD", "615246"))
+        assertEquals(WebhookResult.PROCESSED, svc.process(PaymentProvider.STRIPE, hook)) // el fallo de correo NO rechaza el webhook
+        val saved = repo.rows.getValue(id)
+        assertEquals("615246", saved.authorizationCode); assertEquals("cliente@acme.com", saved.payerEmail); assertNull(saved.receiptSentAt)
+        receipts.fail = false
+        svc.retry()
+        assertEquals(1, receipts.sent.size); assertNotNull(repo.rows.getValue(id).receiptSentAt)
+        assertEquals(WebhookResult.PROCESSED, svc.process(PaymentProvider.STRIPE, hook)) // reintento del proveedor
+        svc.retry(); assertEquals(1, receipts.sent.size) // nunca se duplica
     }
 
     @Test fun `amount mismatch never settles and is audited as failure`() = runTest {
