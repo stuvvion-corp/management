@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ServerWebExchange
 import org.stuvvion.management.tenantauth.adapter.input.web.dto.request.LaunchRequest
+import org.stuvvion.management.tenantauth.adapter.input.web.dto.request.TenantChangePlanRequest
 import org.stuvvion.management.tenantauth.adapter.input.web.dto.request.SubscribeRequest
 import org.stuvvion.management.tenantauth.adapter.input.web.dto.response.LaunchResponse
 import org.stuvvion.management.tenantauth.adapter.input.web.dto.response.TenantAppResponse
@@ -32,6 +33,10 @@ class TenantAppsController(private val apps: TenantAppAccess) {
     @ResponseStatus(HttpStatus.CREATED)
     suspend fun subscribe(@PathVariable appKey: String, @Valid @RequestBody body: SubscribeRequest, @AuthenticationPrincipal jwt: Jwt, exchange: ServerWebExchange): TenantAppResponse =
         TenantAuthMapper.toResponse(apps.subscribe(TenantAuthMapper.userId(jwt), appKey, body.planVersionId, TenantAuthMapper.client(exchange)))
+
+    @PostMapping("/{appKey}/change-plan")
+    suspend fun changePlan(@PathVariable appKey: String, @Valid @RequestBody body: TenantChangePlanRequest, @AuthenticationPrincipal jwt: Jwt, exchange: ServerWebExchange): TenantAppResponse =
+        TenantAuthMapper.toResponse(apps.changePlan(TenantAuthMapper.userId(jwt), appKey, body.planVersionId, body.immediately, TenantAuthMapper.client(exchange)))
 
     @PostMapping("/{appKey}/launch")
     suspend fun launch(

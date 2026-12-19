@@ -41,7 +41,7 @@ object TenantAuthMapper {
 
     fun toResponse(m: TenantMember) = TenantMemberResponse(m.userId, m.email, m.displayName, m.role, m.enabled, m.emailVerified, m.invitationPending, m.createdAt)
 
-    fun toResponse(s: TenantSubscriptionView) = TenantSubscriptionResponse(s.subscriptionId, s.planVersionId, s.status, s.periodEnd, s.trialEnd, s.cancelAtPeriodEnd)
+    fun toResponse(s: TenantSubscriptionView) = TenantSubscriptionResponse(s.subscriptionId, s.planVersionId, s.status, s.periodEnd, s.trialEnd, s.cancelAtPeriodEnd, s.pendingPlanVersionId)
 
     fun toResponse(a: TenantAppView) = TenantAppResponse(a.appKey, a.name, a.kind, a.subscription?.let(::toResponse), a.launchable)
 

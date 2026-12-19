@@ -119,4 +119,8 @@ internal class FakeSubscriptions : TenantSubscriptionsApi {
     override suspend fun findLive(organizationId: UUID, appKey: String) = live[organizationId to appKey]
     override suspend fun subscribe(organizationId: UUID, appKey: String, planVersionId: UUID, trialDays: Int, actorId: String, correlationId: String?): TenantSubscriptionView =
         TenantSubscriptionView(UUID.randomUUID(), appKey, planVersionId, if (trialDays > 0) "TRIAL" else "ACTIVE", null, null, false).also { live[organizationId to appKey] = it }
+    override suspend fun changePlan(organizationId: UUID, appKey: String, planVersionId: UUID, immediately: Boolean, actorId: String, correlationId: String?): TenantSubscriptionView {
+        val cur = live[organizationId to appKey] ?: throw org.stuvvion.management.shared.domain.exception.NotFoundException("subscription")
+        return (if (immediately) cur.copy(planVersionId = planVersionId) else cur.copy(pendingPlanVersionId = planVersionId)).also { live[organizationId to appKey] = it }
+    }
 }
