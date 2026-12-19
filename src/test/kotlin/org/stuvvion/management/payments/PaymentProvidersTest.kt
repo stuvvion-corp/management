@@ -9,8 +9,9 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.stuvvion.management.payments.adapter.output.nuvei.NuveiChecksums
-import org.stuvvion.management.payments.adapter.output.nuvei.NuveiHash
+import org.stuvvion.management.payments.adapter.output.nuvei.NuveiAuth
+import org.stuvvion.management.payments.adapter.output.nuvei.NuveiCheckoutGateway
+import org.stuvvion.management.payments.adapter.output.nuvei.NuveiConfig
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiWebhookParser
 import org.stuvvion.management.payments.adapter.output.stripe.StripeSignature
 import org.stuvvion.management.payments.adapter.output.stripe.StripeWebhookParser
@@ -62,40 +63,61 @@ class PaymentProvidersTest {
         assertFalse(StripeSignature.verify(body, "t=$t,v1=${"0".repeat(64)}", whsec, t, 300))
     }
 
-    // ---- Nuvei ----
-    private val secret = "nuvei-secret"
-    private val hash = NuveiHash("SHA-256")
-    private fun dmn(status: String = "APPROVED", ppp: String = "OK", amount: String = "15.00", tamper: Boolean = false): WebhookRequest {
-        val p = mutableMapOf(
-            "totalAmount" to amount, "currency" to "USD", "responseTimeStamp" to "2026-11-16.12:00:00", "PPP_TransactionID" to "777",
-            "Status" to status, "ppp_status" to ppp, "productId" to "", "merchant_unique_id" to pid.toString(), "TransactionID" to "T-1",
-        )
-        p["advanceResponseChecksum"] = NuveiChecksums.dmn(secret, p.mapKeys { it.key.lowercase() }, hash)
-        if (tamper) p["totalAmount"] = "1.00"
-        return WebhookRequest(emptyMap(), p, "")
+    // ---- Nuvei Ecuador (Paymentez) ----
+    private val appCode = "TESTAPP-EC-SERVER"
+    private val appKey = "test-app-key"
+    private fun webhook(status: Int = 1, detail: Int = 3, amount: String = "15.0", tamper: Boolean = false, code: String = appCode, devRef: String = pid.toString()): WebhookRequest {
+        val stoken = NuveiAuth.stoken("RB-1", appCode, "org-1", appKey)
+        val body = """{"transaction":{"status":$status,"status_detail":$detail,"id":"RB-1","dev_reference":"$devRef","amount":"${if (tamper) "1.0" else amount}",
+            "authorization_code":"123456","stoken":"${if (tamper) "0".repeat(32) else stoken}","application_code":"$code"},"user":{"id":"org-1","email":"a@b.com"}}"""
+        return WebhookRequest(emptyMap(), emptyMap(), body)
     }
-    private val nuvei = NuveiWebhookParser(secret, hash)
+    private val nuvei = NuveiWebhookParser(appCode, appKey)
 
-    @Test fun `nuvei approved dmn is verified and amount converted to minor units`() {
-        val r = nuvei.parse(dmn()) as WebhookParse.Verified
+    @Test fun `nuvei approved webhook is verified and amount converted to minor units`() {
+        val r = nuvei.parse(webhook()) as WebhookParse.Verified
         assertEquals(WebhookOutcome.SUCCEEDED, r.event.outcome); assertEquals(1500L, r.event.amountMinor); assertEquals(pid, r.event.paymentId)
-        assertEquals("T-1", r.event.providerReference)
+        assertEquals("RB-1", r.event.providerReference)
     }
 
-    @Test fun `nuvei declined is a soft failure, pending is ignored`() {
-        assertEquals(WebhookOutcome.DECLINED, (nuvei.parse(dmn("DECLINED", "FAIL")) as WebhookParse.Verified).event.outcome)
-        assertEquals(WebhookParse.Ignored, nuvei.parse(dmn("PENDING", "Pending")))
+    @Test fun `nuvei rejected and expired are soft outcomes, refunds and pending are ignored`() {
+        assertEquals(WebhookOutcome.DECLINED, (nuvei.parse(webhook(status = 4, detail = 9)) as WebhookParse.Verified).event.outcome)
+        assertEquals(WebhookOutcome.EXPIRED, (nuvei.parse(webhook(status = 5, detail = 14)) as WebhookParse.Verified).event.outcome)
+        assertEquals(WebhookParse.Ignored, nuvei.parse(webhook(status = 2, detail = 7)))
+        assertEquals(WebhookParse.Ignored, nuvei.parse(webhook(status = 0, detail = 0)))
+        assertEquals(WebhookParse.Ignored, nuvei.parse(webhook(status = 1, detail = 2)))
     }
 
-    @Test fun `nuvei rejects tampered amount, wrong secret and missing checksum`() {
-        assertEquals(WebhookParse.Rejected, nuvei.parse(dmn(tamper = true)))
-        assertEquals(WebhookParse.Rejected, NuveiWebhookParser("other", hash).parse(dmn()))
+    @Test fun `nuvei rejects bad stoken, wrong application code, wrong key and garbage`() {
+        assertEquals(WebhookParse.Rejected, nuvei.parse(webhook(tamper = true)))
+        assertEquals(WebhookParse.Rejected, nuvei.parse(webhook(code = "OTHER")))
+        assertEquals(WebhookParse.Rejected, NuveiWebhookParser(appCode, "other-key").parse(webhook()))
+        assertEquals(WebhookParse.Rejected, nuvei.parse(WebhookRequest(emptyMap(), emptyMap(), "not json")))
         assertEquals(WebhookParse.Rejected, nuvei.parse(WebhookRequest(emptyMap(), emptyMap(), "")))
     }
 
-    @Test fun `nuvei dmn checksum follows documented field order`() {
-        val p = mapOf("totalamount" to "15.00", "currency" to "USD", "responsetimestamp" to "ts", "ppp_transactionid" to "777", "status" to "APPROVED", "productid" to "")
-        assertEquals(hash.hex("nuvei-secret" + "15.00" + "USD" + "ts" + "777" + "APPROVED" + ""), NuveiChecksums.dmn("nuvei-secret", p, hash))
+    @Test fun `nuvei approved without a readable amount or payment reference is not applied`() {
+        assertEquals(WebhookParse.Ignored, nuvei.parse(webhook(amount = "abc")))
+        assertEquals(WebhookParse.Ignored, nuvei.parse(webhook(devRef = "not-a-uuid")))
+    }
+
+    @Test fun `nuvei stoken and auth token follow the documented formulas`() {
+        // Ejemplo de la documentación: md5("123_HF_123456_2GYx7SdjmbucLKE924JVFcmCl8t6nB")
+        assertEquals("e242e78ae5f1ed162966f0eacaa0af01", NuveiAuth.stoken("123", "HF", "123456", "2GYx7SdjmbucLKE924JVFcmCl8t6nB"))
+        val decoded = String(java.util.Base64.getDecoder().decode(NuveiAuth.token("APP", "KEY", 1700000000L)))
+        assertEquals("APP;1700000000;" + NuveiAuth.sha256Hex("KEY1700000000"), decoded)
+    }
+
+    @Test fun `nuvei link to pay body carries reference, vat split and return urls`() {
+        val cfg = NuveiConfig(appCode, appKey, "https://l", "https://c", java.math.BigDecimal(15), null)
+        val payment = org.stuvvion.management.payments.domain.model.Payment.open(
+            pid, org.stuvvion.management.payments.domain.model.PaymentProvider.NUVEI, org.stuvvion.management.payments.api.model.PaymentPurpose.entries.first(),
+            UUID.randomUUID(), UUID.randomUUID(), 11500, "USD", "Plan Starter", now,
+        )
+        val body = NuveiCheckoutGateway(org.stuvvion.management.payments.adapter.output.nuvei.NuveiHttp(org.springframework.web.reactive.function.client.WebClient.builder().build(), cfg, clock), cfg)
+            .buildBody(payment, "https://app/ok", "https://app/ko", "a@b.com", 3600)
+        listOf("\"dev_reference\":\"$pid\"", "\"amount\":115.0", "\"taxable_amount\":100.0", "\"vat\":15.0", "\"currency\":\"USD\"", "\"expiration_time\":3600", "\"email\":\"a@b.com\"")
+            .forEach { assertTrue(body.contains(it), "missing $it in body") }
     }
 
     // ---- importes ----

@@ -105,7 +105,7 @@ jwt="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null 
 set_secret ADMIN_JWT_PRIVATE_KEY "$jwt"
 
 if [ "$mode" = rotate ]; then
-  for key in SMTP_PASSWORD RESEND_API_KEY STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET NUVEI_SECRET_KEY; do
+  for key in SMTP_PASSWORD RESEND_API_KEY STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET NUVEI_APP_KEY; do
     [ -z "$(current "$key")" ] || echo "MANUAL: rotate $key at the provider and paste the new value"
   done
 fi

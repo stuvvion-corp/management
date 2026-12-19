@@ -101,7 +101,6 @@ class SecurityConfig {
                 // Canje del código SSO: solo cuentas de servicio de las apps (emisor propio, serviceauth).
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/tenant/sso/validate").hasAuthority("SCOPE_tenant:sso:validate")
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/payments/webhooks/stripe").permitAll()
-                ex.pathMatchers(HttpMethod.GET, "/api/v1/payments/webhooks/nuvei").permitAll()
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/payments/webhooks/nuvei").permitAll()
                 // Más específico primero (gana la primera regla que coincide). El filtrado fino (tenant/servicio/plataforma)
                 // lo hace EntitlementService con el contexto del token; aquí solo se exige un scope válido.

@@ -11,7 +11,7 @@ Ambos proveedores usan **página de pago alojada**: el cliente paga en Stripe/Nu
 App (token del tenant) → POST /api/v1/integrations/{key}/installs   → 201 {status: PENDING_PAYMENT, checkoutUrl}
 Tenant                 → POST /api/v1/organizations/{org}/invoices/{id}/checkout → {paymentId, provider, checkoutUrl}
 Cliente paga en la página del proveedor
-Proveedor → POST /api/v1/payments/webhooks/stripe | GET/POST .../nuvei   (público, autenticado por firma/checksum)
+Proveedor → POST /api/v1/payments/webhooks/stripe | POST .../nuvei   (público, autenticado por firma / stoken)
 payments: PENDING → SUCCEEDED | EXPIRED  → avisa a integraciones (instalación ACTIVE/REJECTED) y facturación (factura PAID)
 ```
 
@@ -20,7 +20,7 @@ payments: PENDING → SUCCEEDED | EXPIRED  → avisa a integraciones (instalaci�
 - **Entrega al menos una vez:** el cobro se liquida en su transacción y luego se avisa a los contextos; si un oyente falla, el webhook devuelve 5xx (el proveedor reintenta) y un planificador (`management.payments.retry-interval`) reintenta los avisos pendientes. Los oyentes son idempotentes.
 - **Importe y moneda** del evento se comparan con lo cobrado; si no coinciden no se liquida y se audita `payment.amount_mismatch` (FAILURE).
 - **Pago tardío** (cobro ya expirado/cancelado que luego se paga): no activa nada; se audita `payment.late_success` / `integration.install.payment_orphan` / `billing.invoice.payment_orphan` para **conciliación y reembolso manual**.
-- Un intento **rechazado** no cierra el cobro (el cliente puede reintentar en la misma página). Solo la **expiración** (Stripe) lo cierra y rechaza la instalación, que el tenant puede volver a solicitar. Nuvei no expira la página: el cobro queda PENDING hasta el DMN o hasta que un administrador rechace la instalación.
+- Un intento **rechazado** no cierra el cobro (el cliente puede reintentar en el mismo enlace). Cierra el cobro la **expiración** (Stripe: sesión; Nuvei: `status 5` del Link to Pay, que expira a la hora de `PAYMENTS_CHECKOUT_TTL`) y rechaza la instalación, que el tenant puede volver a solicitar.
 - Importe de activación de una integración = cuota de activación; si es 0, la primera cuota recurrente (el mes de activación no se factura de nuevo).
 
 ## Configuración (variables de entorno; secretos nunca en el repositorio)
@@ -31,18 +31,17 @@ payments: PENDING → SUCCEEDED | EXPIRED  → avisa a integraciones (instalaci�
 | `PAYMENTS_SUCCESS_URL`, `PAYMENTS_CANCEL_URL` | A dónde vuelve el cliente (se agrega `?payment_id=`) |
 | `STRIPE_ENABLED`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Clave secreta (`sk_…`/restringida) y secreto del endpoint (`whsec_…`) |
 | `STRIPE_API_VERSION`, `STRIPE_BASE_URL` | Opcionales (versión fija de API; base para pruebas) |
-| `NUVEI_ENABLED`, `NUVEI_MERCHANT_ID`, `NUVEI_MERCHANT_SITE_ID`, `NUVEI_SECRET_KEY` | Credenciales del comercio |
-| `NUVEI_PAYMENT_PAGE_URL` | `[VERIFICAR]` URL de la página de pago (por defecto sandbox) |
-| `NUVEI_NOTIFY_URL` | URL pública de este backend: `https://<host>/api/v1/payments/webhooks/nuvei` |
-| `NUVEI_DEFAULT_COUNTRY`, `NUVEI_FALLBACK_EMAIL` | La página exige país y correo del pagador |
-| `NUVEI_HASH`, `NUVEI_CHECKSUM_INCLUDE_ITEM_NAMES` | `SHA-256` (o `MD5` según el sitio) y ajuste del checksum de la solicitud |
+| `NUVEI_ENABLED`, `NUVEI_APP_CODE`, `NUVEI_APP_KEY` | Nuvei Ecuador = **Paymentez**: credenciales SERVER (application code y app key) |
+| `NUVEI_LINK_TO_PAY_BASE_URL`, `NUVEI_CARDS_BASE_URL` | Hosts de Link to Pay (`noccapi-*`) y de reembolsos de tarjeta (`ccapi-*`); por defecto staging |
+| `NUVEI_VAT_PERCENT` | IVA % (15). El importe cobrado se asume con IVA incluido; se envía `vat`/`taxable_amount` a Nuvei |
+| `NUVEI_FALLBACK_EMAIL` | Correo del pagador si la solicitud no trae uno (Link to Pay lo exige) |
 
 ### Stripe (dashboard)
 1. Crear el endpoint `https://<host>/api/v1/payments/webhooks/stripe` con los eventos `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`.
 2. Copiar su secreto a `STRIPE_WEBHOOK_SECRET`. Local: `stripe listen --forward-to localhost:8080/api/v1/payments/webhooks/stripe`.
 
 ### Nuvei
-1. Configurar en el comercio el DMN hacia `NUVEI_NOTIFY_URL` y permitir en el WAF/Caddy solo los rangos IP de Nuvei publicados en su documentación.
+1. Entregar a Nuvei la URL de callback `https://<API_HOST>/api/v1/payments/webhooks/nuvei` (la aprobada es `status: 1` + `status_detail: 3`). Si se limita por IP en Caddy (`NUVEI_WEBHOOK_CIDRS`), pedir a Nuvei sus IP de origen; la autenticidad la da `transaction.stoken`.
 2. Probar primero en sandbox.
 
 ## Seguridad
@@ -53,7 +52,7 @@ payments: PENDING → SUCCEEDED | EXPIRED  → avisa a integraciones (instalaci�
 
 ## `[VERIFICAR]` (no confirmado contra documentación oficial/sandbox)
 - **Stripe:** el algoritmo de `Stripe-Signature` (t=, v1=, HMAC-SHA256 de `t.cuerpo`) se implementó de memoria (la página de webhooks no se pudo consultar); validar con `stripe listen`/evento de prueba. Los parámetros de creación de la sesión sí se contrastaron con la referencia de la API.
-- **Nuvei:** el checksum del DMN (`secreto + totalAmount + currency + responseTimeStamp + ppp_TransactionID + Status + productId`, SHA-256) está en su documentación, pero la página tiene un ejemplo inconsistente. **No se encontró** en la documentación consultada: el checksum de la *solicitud* a la página de pago (se implementó el orden clásico `secreto + merchant_id + currency + total_amount + item_name_1 + item_amount_1 + item_quantity_1 + time_stamp`; si el sandbox lo rechaza, probar `NUVEI_CHECKSUM_INCLUDE_ITEM_NAMES=false`), las URL base de sandbox/producción, el método HTTP/formato exacto del DMN (se aceptan GET y POST form) y el significado de `Status=SUCCESS`.
+- **Nuvei (Paymentez):** esquema de `Auth-Token`, `init_order`, `stoken` y refund tomados de https://developers.paymentez.com/api/ (consultado 2026-12-19), probado solo con pruebas unitarias; **no se ha ejecutado contra staging**. `[VERIFICAR]` en staging: que el refund de tarjeta (`ccapi /v2/transaction/refund/`) acepte transacciones creadas por Link to Pay, que `vat` se interprete como IVA incluido en el total y el formato real del webhook (JSON).
 - Respuesta esperada por Nuvei a los DMN de pago y política de reintentos: no documentadas; se responde `200 OK`.
 - Una carrera de doble solicitud dentro de la transacción de instalación puede abortar esa transacción (se reintenta); el caso normal está cubierto por la consulta previa.
 
@@ -63,7 +62,7 @@ payments: PENDING → SUCCEEDED | EXPIRED  → avisa a integraciones (instalaci�
 - **Idempotente** por (cobro, `requestKey`): repetir devuelve el mismo reembolso y no llama al proveedor de nuevo. Stripe recibe `Idempotency-Key = id del reembolso`.
 - Solo cobros `SUCCEEDED`; la suma de reembolsos vigentes (PENDING/SUCCEEDED/MANUAL_REQUIRED) nunca supera lo cobrado, verificado bajo `SELECT ... FOR UPDATE` del cobro. Un reembolso `FAILED` libera su monto.
 - **Stripe**: automático (`POST /v1/refunds` con `payment_intent`). Rechazo definitivo (4xx) → `FAILED` con el código; error de red/5xx → 502 y queda `PENDING`: reintentar con la misma `requestKey`, o lo cierra la conciliación.
-- **Nuvei** (y Stripe sin `payment_intent`): `MANUAL_REQUIRED`. Se devuelve en el panel del proveedor y **otra persona** confirma con `POST /api/v1/platform/payments/refunds/{refundId}/confirm-manual` (`providerRefundId`).
+- **Nuvei**: reembolso automático (total o parcial) con `transaction.id` guardado como `providerReference`. Paymentez no ofrece idempotencia ni consulta de reembolsos: un 4xx o `status != success` queda `FAILED`; un 5xx o corte de red lanza error y no marca nada. Stripe sin `payment_intent`: `MANUAL_REQUIRED`. Otra persona confirma los manuales con `POST /api/v1/platform/payments/refunds/{refundId}/confirm-manual` (`providerRefundId`).
 - Un reembolso **no** cambia el estado de la factura ni de la instalación (decisión comercial aparte).
 - Auditoría: `payment.refund.requested|succeeded|failed|manual_required|manual_confirmed`.
 - Consulta: `GET /api/v1/platform/payments` (filtros `organizationId`, `status`, `provider`, `olderThanMinutes`, `cursor`, `limit`), `/{id}`, `/{id}/refunds` (scope `payments:read`: soporte, facturación y admin).

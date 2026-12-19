@@ -77,7 +77,7 @@ Detalle, reglas y scopes en [PLATFORM_OPERATIONS.md](PLATFORM_OPERATIONS.md). Re
 | `/api/v1/integrations` (+`/{key}/installs`, `/installs`, `/installs/{id}/disable`, `/installs/{id}/config`) | GET/POST/PUT | `integrations:read:tenant` · `integrations:install:tenant` |
 | `/api/v1/platform/integrations` (+`/{key}/retire`), `/api/v1/platform/integration-installs` (+`/{id}/confirm-payment`, `/reject`, `/disable`) | POST/GET | `integrations:write` · `integrations:read` · `billing:write` |
 | `/api/v1/organizations/{id}/invoices/{invoiceId}/checkout` | POST | `invoices:pay` (tenant) → `{paymentId, provider, checkoutUrl}` |
-| `/api/v1/payments/webhooks/stripe` · `/api/v1/payments/webhooks/nuvei` | POST · GET/POST | público; autenticado por firma/checksum (ver [PAYMENTS.md](PAYMENTS.md)) |
+| `/api/v1/payments/webhooks/stripe` · `/api/v1/payments/webhooks/nuvei` | POST · POST | público; autenticado por firma/checksum (ver [PAYMENTS.md](PAYMENTS.md)) |
 | `/api/v1/platform/payments` (GET) · `/{id}` · `/{id}/refunds` | GET | `payments:read` |
 | `/api/v1/platform/payments/{id}/refunds` · `/refunds/{refundId}/confirm-manual` · `/reconcile` | POST | `payments:refund` (+ aprobación `payment.refund` al crear) |
 

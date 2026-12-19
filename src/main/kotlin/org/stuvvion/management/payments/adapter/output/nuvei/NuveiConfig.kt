@@ -1,15 +1,15 @@
 package org.stuvvion.management.payments.adapter.output.nuvei
 
+/**
+ * Nuvei Ecuador = API Paymentez (https://developers.paymentez.com/api/). Credenciales SERVER (application code + app key) del ambiente.
+ * [linkToPayBaseUrl] y [cardsBaseUrl] son hosts distintos en Paymentez (noccapi-* para Link to Pay, ccapi-* para reembolsos de tarjeta).
+ */
 data class NuveiConfig(
-    val merchantId: String,
-    val merchantSiteId: String,
-    val secretKey: String,
-    /** [VERIFICAR] Sandbox y producción de la página de pago (purchase.do). */
-    val paymentPageUrl: String,
-    /** URL pública de este backend que recibe los DMN: https://<host>/api/v1/payments/webhooks/nuvei */
-    val notifyUrl: String,
-    val defaultCountry: String,
+    val appCode: String,
+    val appKey: String,
+    val linkToPayBaseUrl: String,
+    val cardsBaseUrl: String,
+    /** IVA en %, aplicado sobre el importe cobrado (que se asume con IVA incluido). Ecuador: 15. */
+    val vatPercent: java.math.BigDecimal,
     val fallbackEmail: String?,
-    val hash: NuveiHash,
-    val checksumIncludesItemName: Boolean,
 )
