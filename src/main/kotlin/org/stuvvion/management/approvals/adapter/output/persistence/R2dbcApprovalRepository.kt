@@ -24,6 +24,9 @@ class R2dbcApprovalRepository(private val db: DatabaseClient) : ApprovalReposito
             .bind("by", approval.requestedBy).bind("reason", approval.reason).bind("status", approval.status.name)
             .bind("exp", approval.expiresAt.utc()).bind("cat", approval.createdAt.utc()).bind("uat", approval.updatedAt.utc())
         spec = approval.organizationId?.let { spec.bind("org", it) } ?: spec.bindNull("org", UUID::class.java)
+        spec = approval.decidedBy?.let { spec.bind("dby", it) } ?: spec.bindNull("dby", String::class.java)
+        spec = approval.decidedAt?.let { spec.bind("dat", it.utc()) } ?: spec.bindNull("dat", OffsetDateTime::class.java)
+        spec = approval.decisionNote?.let { spec.bind("note", it) } ?: spec.bindNull("note", String::class.java)
         spec.fetch().awaitRowsUpdated()
         return approval
     }
@@ -84,7 +87,8 @@ class R2dbcApprovalRepository(private val db: DatabaseClient) : ApprovalReposito
         const val COLUMNS = "id, action, target_type, target_id, organization_id, requested_by, reason, status, decided_by, decided_at, " +
             "decision_note, expires_at, consumed_at, created_at, updated_at, version"
         const val INSERT = "INSERT INTO approvals.approval_request (id, action, target_type, target_id, organization_id, requested_by, reason, " +
-            "status, expires_at, created_at, updated_at, version) VALUES (:id, :action, :tt, :tid, :org, :by, :reason, :status, :exp, :cat, :uat, 0)"
+            "status, decided_by, decided_at, decision_note, expires_at, created_at, updated_at, version) " +
+            "VALUES (:id, :action, :tt, :tid, :org, :by, :reason, :status, :dby, :dat, :note, :exp, :cat, :uat, 0)"
         const val UPDATE = "UPDATE approvals.approval_request SET status = :status, decided_by = :dby, decided_at = :dat, decision_note = :note, " +
             "consumed_at = :cons, updated_at = :uat, version = version + 1 WHERE id = :id AND version = :expected RETURNING $COLUMNS"
         const val FROM = "SELECT $COLUMNS FROM approvals.approval_request"
