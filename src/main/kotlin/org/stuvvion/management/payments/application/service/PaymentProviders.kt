@@ -13,4 +13,5 @@ data class PaymentProviders(
     val refunds: List<RefundGateway>,
     val status: List<PaymentStatusGateway>,
     val defaultProvider: PaymentProvider?,
+    val cardCharge: List<org.stuvvion.management.payments.application.port.output.CardChargeGateway> = emptyList(),
 )

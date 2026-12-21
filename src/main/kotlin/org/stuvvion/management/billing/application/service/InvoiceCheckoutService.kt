@@ -25,4 +25,17 @@ class InvoiceCheckoutService(private val invoices: InvoiceRepository, private va
         )
         return InvoiceCheckout(session.paymentId, session.provider, session.checkoutUrl)
     }
+
+    override suspend fun payWithCard(caller: BillingCaller, organizationId: UUID, invoiceId: UUID, cardToken: String, userId: String, payerEmail: String):
+        org.stuvvion.management.payments.api.model.CardPaymentResult {
+        if (caller is BillingCaller.Tenant && caller.organizationId != organizationId) throw NotFoundException("invoice")
+        val invoice = invoices.find(invoiceId, organizationId) ?: throw NotFoundException("invoice")
+        if (invoice.status == InvoiceStatus.DRAFT) throw NotFoundException("invoice")
+        if (invoice.status != InvoiceStatus.ISSUED) throw ConflictException("invoice is not payable")
+        if (invoice.totalMinor <= 0) throw ConflictException("invoice has nothing to pay")
+        return payments.startCardPayment(
+            org.stuvvion.management.payments.api.model.CardPaymentRequest(PaymentPurpose.INVOICE, invoice.id, invoice.organizationId, invoice.totalMinor,
+                invoice.currency, "STUVVION invoice ${invoice.period} (${invoice.appKey})", payerEmail, cardToken, userId),
+        )
+    }
 }

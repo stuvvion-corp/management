@@ -51,10 +51,12 @@ class PaymentService(
     private val tx: TransactionRunner,
     private val clock: Clock,
     private val receipts: PaymentReceiptSender? = null,
+    cardGateways: List<org.stuvvion.management.payments.application.port.output.CardChargeGateway> = emptyList(),
 ) : PaymentsApi, ProcessWebhook, RetryNotifications, ApplyProviderEvent {
 
     private val gatewayByProvider = gateways.associateBy { it.provider }
     private val parserByProvider = parsers.associateBy { it.provider }
+    private val cardByProvider = cardGateways.associateBy { it.provider }
 
     private fun now() = clock.instant().truncatedTo(ChronoUnit.MICROS)
     private fun systemActor(provider: PaymentProvider) = Actor("payments:" + provider.name.lowercase(), ActorType.SYSTEM)
@@ -89,6 +91,37 @@ class PaymentService(
             AuditOutcome.SUCCESS, null, mapOf("provider" to provider.name, "purpose" to withSession.purpose.name, "amountMinor" to withSession.amountMinor.toString(),
                 "currency" to withSession.currency)))
         return CheckoutSession(withSession.id, provider.name, withSession.checkoutUrl!!)
+    }
+
+    // ---- cobro directo con tarjeta tokenizada ----
+    override suspend fun startCardPayment(request: org.stuvvion.management.payments.api.model.CardPaymentRequest): org.stuvvion.management.payments.api.model.CardPaymentResult {
+        PaymentRules.requireValid(CheckoutRequest(request.purpose, request.referenceId, request.organizationId, request.amountMinor, request.currency,
+            request.description, request.payerEmail, request.provider))
+        if (request.cardToken.isBlank() || request.cardToken.length > 128 || request.userId.isBlank()) throw InvalidInputException("invalid card token")
+        val provider = resolve(request.provider)
+        val gateway = cardByProvider[provider] ?: throw InvalidInputException("card payments are not enabled")
+        val now = now()
+        val payment = payments.findOpen(request.purpose, request.referenceId)?.also {
+            if (it.provider != provider || it.amountMinor != request.amountMinor || it.currency != request.currency || it.organizationId != request.organizationId) {
+                throw ConflictException("a payment is already open for this item")
+            }
+        } ?: try {
+            payments.insert(Payment.open(Uuid7.next(now), provider, request.purpose, request.referenceId, request.organizationId,
+                request.amountMinor, request.currency, request.description.trim(), now, request.payerEmail.trim()))
+        } catch (e: ConflictException) {
+            payments.findOpen(request.purpose, request.referenceId) ?: throw e
+        }
+        val charged = gateway.charge(payment, request.cardToken, request.userId, request.payerEmail.trim())
+        record(systemActor(provider), "payment.card_charge", payment, AuditOutcome.SUCCESS, mapOf("result" to (charged.outcome?.name ?: "PENDING")))
+        val status = when (charged.outcome) {
+            WebhookOutcome.SUCCEEDED -> {
+                apply(provider, ProviderEvent(payment.id, WebhookOutcome.SUCCEEDED, charged.providerReference, charged.amountMinor, null, charged.authorizationCode))
+                "SUCCEEDED"
+            }
+            WebhookOutcome.DECLINED, WebhookOutcome.EXPIRED -> "DECLINED"
+            null -> "PENDING"
+        }
+        return org.stuvvion.management.payments.api.model.CardPaymentResult(payment.id, provider.name, status, charged.message)
     }
 
     private fun reuse(existing: Payment, request: CheckoutRequest, provider: PaymentProvider): CheckoutSession {
