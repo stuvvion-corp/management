@@ -51,12 +51,14 @@ class BillingService(
     private val integrationCharges: IntegrationChargesApi? = null,
 ) : RunBilling, ManageRates, ManageInvoices, QueryInvoices {
 
-    override suspend fun run(period: String, actor: Actor, correlationId: String?): RunResult {
+    override suspend fun run(period: String, actor: Actor, correlationId: String?, organizationId: UUID?, advance: Boolean): RunResult {
         UsageRules.parsePeriod(period)
         val (y, m) = period.split('-').map { it.toInt() }
         val start = java.time.LocalDate.of(y, m, 1).atStartOfDay().toInstant(ZoneOffset.UTC)
         val end = java.time.LocalDate.of(y, m, 1).plusMonths(1).atStartOfDay().toInstant(ZoneOffset.UTC)
-        if (end.isAfter(clock.instant())) throw InvalidInputException("period is not closed yet")
+        if (advance) {
+            if (organizationId == null) throw InvalidInputException("an advance invoice requires an organization")
+        } else if (end.isAfter(clock.instant())) throw InvalidInputException("period is not closed yet")
 
         var created = 0; var existing = 0; var empty = 0
         var after: UUID? = null
@@ -64,9 +66,10 @@ class BillingService(
             val page = subscriptions.billable(end, after, pageSize)
             if (page.isEmpty()) break
             for (s in page) {
+                if (organizationId != null && s.organizationId != organizationId) continue
                 val outcome = tx.inTransaction {
                     val price = pricing.price(s.planVersionId) ?: return@inTransaction 'E'
-                    val lines = buildLines(period, s.organizationId, s.appKey, s.planVersionId, price, s.createdAt)
+                    val lines = buildLines(period, s.organizationId, s.appKey, s.planVersionId, price, s.createdAt, advance)
                     if (lines.isEmpty()) return@inTransaction 'E'
                     val now = clock.instant()
                     val invoice = Invoice(
@@ -74,7 +77,7 @@ class BillingService(
                         InvoiceStatus.DRAFT, price.currency, BillingRules.total(lines), null, actor.id, now, now, 0, lines,
                     )
                     if (!invoices.insertIfAbsent(invoice)) return@inTransaction 'X'
-                    usage.closePeriod(s.organizationId, s.appKey, period, actor.id)
+                    if (!advance) usage.closePeriod(s.organizationId, s.appKey, period, actor.id)
                     audit.record(AuditRecord(actor, "billing.invoice.created", "invoice", invoice.id.toString(),
                         s.organizationId, AuditOutcome.SUCCESS, correlationId, mapOf("period" to period, "totalMinor" to invoice.totalMinor.toString())))
                     'C'
@@ -89,7 +92,7 @@ class BillingService(
 
     private suspend fun buildLines(
         period: String, org: UUID, appKey: String, planVersionId: UUID,
-        price: org.stuvvion.management.plans.api.model.PlanPrice, subscribedAt: Instant,
+        price: org.stuvvion.management.plans.api.model.PlanPrice, subscribedAt: Instant, advance: Boolean = false,
     ): List<InvoiceLine> {
         val lines = mutableListOf<InvoiceLine>()
         fun id() = Uuid7.next(clock.instant())
@@ -99,6 +102,7 @@ class BillingService(
             lines += InvoiceLine(id(), lines.size + 1, LineKind.RECURRING, null, "Plan (${price.period ?: "ONE_TIME"})",
                 BigDecimal.ONE, price.amountMinor, price.amountMinor)
         }
+        if (advance) return lines // factura anticipada: el consumo del período en curso aún no está cerrado
         val rateByMetric = rates.forPlanVersion(planVersionId)
         val totals = usage.totals(org, appKey, period)
         for (t in totals) {
