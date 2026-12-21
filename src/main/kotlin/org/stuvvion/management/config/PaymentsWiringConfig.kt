@@ -91,6 +91,7 @@ class PaymentsWiringConfig {
         val gateways = mutableListOf<CheckoutGateway>()
         val parsers = mutableListOf<WebhookParser>()
         val refundGateways = mutableListOf<RefundGateway>()
+        val cardGateways = mutableListOf<org.stuvvion.management.payments.application.port.output.CardChargeGateway>()
         val statusGateways = mutableListOf<PaymentStatusGateway>()
         if (enabled) {
             check(successUrl.isNotBlank() && cancelUrl.isNotBlank()) { "management.payments.success-url and cancel-url are required" }
@@ -108,6 +109,7 @@ class PaymentsWiringConfig {
                 val cfg = NuveiConfig(nuveiAppCode, nuveiAppKey, nuveiLtpUrl, nuveiCardsUrl, nuveiVat, nuveiFallbackEmail.ifBlank { null })
                 val http = NuveiHttp(WebClient.builder().build(), cfg, clock)
                 gateways += NuveiCheckoutGateway(http, cfg)
+                cardGateways += org.stuvvion.management.payments.adapter.output.nuvei.NuveiCardChargeGateway(http, cfg)
                 refundGateways += NuveiRefundGateway(http, cfg)
                 parsers += NuveiWebhookParser(nuveiAppCode, nuveiAppKey)
             }
@@ -115,7 +117,7 @@ class PaymentsWiringConfig {
         val default = gateways.map { it.provider }.let { enabledProviders ->
             PaymentProvider.entries.firstOrNull { it.name.equals(defaultProvider, true) }?.takeIf { it in enabledProviders } ?: enabledProviders.firstOrNull()
         }
-        return PaymentProviders(gateways, parsers, refundGateways, statusGateways, default)
+        return PaymentProviders(gateways, parsers, refundGateways, statusGateways, default, cardGateways)
     }
 
     @Bean
@@ -125,7 +127,7 @@ class PaymentsWiringConfig {
         @Value("\${management.payments.cancel-url:}") cancelUrl: String,
         @Value("\${management.payments.checkout-ttl:PT1H}") ttl: Duration, receipts: PaymentReceiptSender,
     ): PaymentService = PaymentService(R2dbcPaymentRepository(db), providers.checkout, providers.parsers, listeners, providers.defaultProvider,
-        ReturnUrls(successUrl, cancelUrl), ttl.coerceIn(MIN_TTL, MAX_TTL), audit, tx, clock, receipts)
+        ReturnUrls(successUrl, cancelUrl), ttl.coerceIn(MIN_TTL, MAX_TTL), audit, tx, clock, receipts, providers.cardCharge)
 
     /** Comprobante de pago por correo (remitente = el de los correos del portal de clientes). */
     @Bean
