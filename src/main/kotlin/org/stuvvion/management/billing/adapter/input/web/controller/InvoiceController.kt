@@ -33,7 +33,7 @@ class InvoiceController(private val query: QueryInvoices) {
         query.get(caller(jwt), id, invoiceId).toResponse()
 
     private fun caller(jwt: Jwt): BillingCaller = when {
-        "invoices:read:platform" in TokenClaims.scopes(jwt) -> BillingCaller.Platform
+        ("invoices:read:platform" in TokenClaims.scopes(jwt) || RequestContext.hasScope(jwt, "invoices:read:platform")) -> BillingCaller.Platform
         RequestContext.actor(jwt).type == ActorType.PLATFORM_USER -> BillingCaller.Tenant(TokenClaims.organizationId(jwt))
         else -> throw TokenClaims.forbidden()
     }

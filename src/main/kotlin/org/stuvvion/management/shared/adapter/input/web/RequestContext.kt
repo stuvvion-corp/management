@@ -20,11 +20,14 @@ object RequestContext {
         return Actor(jwt.subject ?: throw InvalidInputException("token without subject"), type)
     }
 
-    /** True when the platform roles carried by the token translate to [scope]. */
-    fun hasScope(jwt: Jwt, scope: String): Boolean {
+    /** Scopes que se derivan de los roles de plataforma del token (los tokens de admin no llevan claim `scope`). */
+    fun roleScopes(jwt: Jwt): Set<String> {
         val roles = (jwt.getClaim<Map<String, Any?>>("realm_access")?.get("roles") as? Collection<*>)?.filterIsInstance<String>().orEmpty()
-        return scope in org.stuvvion.management.shared.domain.service.PlatformRoleScopes.scopesFor(roles)
+        return org.stuvvion.management.shared.domain.service.PlatformRoleScopes.scopesFor(roles)
     }
+
+    /** True when the platform roles carried by the token translate to [scope]. */
+    fun hasScope(jwt: Jwt, scope: String): Boolean = scope in roleScopes(jwt)
 
     fun correlationId(raw: String?): String? = raw?.takeIf { CORRELATION.matches(it) }
 }

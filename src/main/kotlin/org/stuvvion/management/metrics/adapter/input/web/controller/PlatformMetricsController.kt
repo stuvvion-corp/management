@@ -21,7 +21,7 @@ class PlatformMetricsController(private val metrics: GetPlatformMetrics) {
     /** One call replaces the dashboard's per-organization fan-out. Each section needs its own scope; with none of them the request is 403. */
     @GetMapping("/summary")
     suspend fun summary(@AuthenticationPrincipal jwt: Jwt, @RequestParam(required = false) period: String?): PlatformMetricsResponse {
-        val scopes = TokenClaims.scopes(jwt)
+        val scopes = TokenClaims.scopes(jwt) + org.stuvvion.management.shared.adapter.input.web.RequestContext.roleScopes(jwt)
         val sections = buildSet {
             if ("organizations:read" in scopes) add(MetricsSection.ORGANIZATIONS)
             if ("subscriptions:read" in scopes) add(MetricsSection.SUBSCRIPTIONS)
