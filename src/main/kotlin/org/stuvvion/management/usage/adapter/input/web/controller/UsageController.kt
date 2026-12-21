@@ -48,7 +48,7 @@ class UsageController(
         @RequestParam appKey: String, @RequestParam period: String,
     ): UsageSummaryResponse {
         val caller = when {
-            "usage:read:platform" in TokenClaims.scopes(jwt) -> UsageCaller.Platform
+            ("usage:read:platform" in TokenClaims.scopes(jwt) || RequestContext.hasScope(jwt, "usage:read:platform")) -> UsageCaller.Platform
             RequestContext.actor(jwt).type == ActorType.SERVICE -> UsageCaller.Service(TokenClaims.appKey(jwt))
             else -> UsageCaller.Tenant(TokenClaims.organizationId(jwt))
         }

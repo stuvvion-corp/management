@@ -45,7 +45,7 @@ class EntitlementController(private val entitlements: GetEffectiveEntitlements, 
     }
 
     private fun caller(jwt: Jwt): Caller = when {
-        "entitlements:read:platform" in TokenClaims.scopes(jwt) -> Caller.Platform
+        ("entitlements:read:platform" in TokenClaims.scopes(jwt) || RequestContext.hasScope(jwt, "entitlements:read:platform")) -> Caller.Platform
         RequestContext.actor(jwt).type == ActorType.SERVICE -> Caller.Service(TokenClaims.appKey(jwt))
         else -> Caller.Tenant(TokenClaims.organizationId(jwt))
     }
