@@ -114,4 +114,15 @@ class SubscriptionController(
     ): SubscriptionResponse = reactivateUc.reactivate(
         organizationId, subscriptionId, body.expectedVersion!!, RequestContext.actor(jwt), RequestContext.correlationId(correlationId),
     ).toResponse()
+
+    @PostMapping("/{subscriptionId}/activate")
+    suspend fun activate(
+        @PathVariable organizationId: UUID,
+        @PathVariable subscriptionId: UUID,
+        @Valid @RequestBody body: SubscriptionActionRequest,
+        @AuthenticationPrincipal jwt: Jwt,
+        @RequestHeader("X-Correlation-Id", required = false) correlationId: String?,
+    ): SubscriptionResponse = reactivateUc.activate(
+        organizationId, subscriptionId, body.expectedVersion!!, RequestContext.actor(jwt), RequestContext.correlationId(correlationId),
+    ).toResponse()
 }

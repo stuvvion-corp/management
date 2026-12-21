@@ -72,6 +72,12 @@ data class Subscription(
         return Transition(copy(status = SubscriptionStatus.ACTIVE, updatedAt = now), SubscriptionEventType.REACTIVATED)
     }
 
+    /** Convierte una prueba (o una prueba vencida) en suscripción activa. Reutiliza el evento REACTIVATED (la restricción de BD no admite uno nuevo). */
+    fun activatedFromTrial(by: String, now: Instant): Transition {
+        if (status != SubscriptionStatus.TRIAL && status != SubscriptionStatus.PAST_DUE) throw ConflictException("only a trial or past-due subscription can be activated")
+        return Transition(copy(status = SubscriptionStatus.ACTIVE, trialEnd = null, updatedAt = now), SubscriptionEventType.REACTIVATED)
+    }
+
     fun periodEnded(unit: PeriodUnit?, by: String, now: Instant): Transition? {
         val end = periodEnd ?: return null
         if (status == SubscriptionStatus.CANCELED || now.isBefore(end)) return null
