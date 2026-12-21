@@ -50,6 +50,7 @@ class R2dbcPaymentRepository(private val db: DatabaseClient) : PaymentRepository
         spec = payment.checkoutUrl?.let { spec.bind("url", it) } ?: spec.bindNull("url", String::class.java)
         spec = payment.authorizationCode?.let { spec.bind("acode", it) } ?: spec.bindNull("acode", String::class.java)
         spec = payment.settledAt?.let { spec.bind("sat", it.atOffset(ZoneOffset.UTC)) } ?: spec.bindNull("sat", OffsetDateTime::class.java)
+        spec = payment.payerEmail?.let { spec.bind("pem", it) } ?: spec.bindNull("pem", String::class.java)
         return spec.map { row, _ -> row.toPayment() }.awaitOneOrNull()
     }
 
@@ -119,6 +120,6 @@ class R2dbcPaymentRepository(private val db: DatabaseClient) : PaymentRepository
         const val INSERT = "INSERT INTO payments.payment (id, provider, purpose, reference_id, organization_id, amount_minor, currency, description, status, " +
             "created_at, updated_at, version, payer_email) VALUES (:id, :provider, :purpose, :ref, :org, :amount, :cur, :descr, :status, :cat, :cat, 0, :pem)"
         const val UPDATE = "UPDATE payments.payment SET status = :status, provider_session_id = :sid, provider_reference = :pref, checkout_url = :url, " +
-            "authorization_code = COALESCE(:acode, authorization_code), settled_at = :sat, updated_at = :uat, version = version + 1 WHERE id = :id AND version = :expected RETURNING $COLUMNS"
+            "payer_email = COALESCE(payer_email, :pem), authorization_code = COALESCE(:acode, authorization_code), settled_at = :sat, updated_at = :uat, version = version + 1 WHERE id = :id AND version = :expected RETURNING $COLUMNS"
     }
 }

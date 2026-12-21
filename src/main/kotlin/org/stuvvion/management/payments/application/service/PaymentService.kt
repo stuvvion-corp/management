@@ -105,6 +105,9 @@ class PaymentService(
             if (it.provider != provider || it.amountMinor != request.amountMinor || it.currency != request.currency || it.organizationId != request.organizationId) {
                 throw ConflictException("a payment is already open for this item")
             }
+        }?.let {
+            // Un cobro abierto creado antes sin correo (p. ej. un intento previo) debe recordar el correo, o no habría comprobante.
+            if (it.payerEmail == null) payments.update(it.copy(payerEmail = request.payerEmail.trim(), updatedAt = now), it.version) ?: it else it
         } ?: try {
             payments.insert(Payment.open(Uuid7.next(now), provider, request.purpose, request.referenceId, request.organizationId,
                 request.amountMinor, request.currency, request.description.trim(), now, request.payerEmail.trim()))
@@ -198,7 +201,8 @@ class PaymentService(
     private suspend fun sendReceipt(payment: Payment) {
         val sender = receipts ?: return
         if (payment.status != PaymentStatus.SUCCEEDED || payment.payerEmail == null || payment.receiptSentAt != null) return
-        try { if (sender.send(payment)) payments.markReceiptSent(payment.id, now()) } catch (_: Exception) { /* se reintenta en el siguiente ciclo */ }
+        try { if (sender.send(payment)) payments.markReceiptSent(payment.id, now()) }
+        catch (e: Exception) { log.warn("receipt email failed for payment {}: {}", payment.id, e.javaClass.simpleName) /* se reintenta en el siguiente ciclo */ }
     }
 
     override suspend fun retry(): Int {
@@ -213,5 +217,5 @@ class PaymentService(
     private suspend fun record(actor: Actor, action: String, p: Payment, outcome: AuditOutcome, meta: Map<String, String>) =
         audit.record(AuditRecord(actor, action, "payment", p.id.toString(), p.organizationId, outcome, null, meta + ("provider" to p.provider.name)))
 
-    private companion object { const val RETRY_AFTER_SECONDS = 60L; const val RETRY_BATCH = 50 }
+    private companion object { const val RETRY_AFTER_SECONDS = 60L; const val RETRY_BATCH = 50; val log: org.slf4j.Logger = org.slf4j.LoggerFactory.getLogger(PaymentService::class.java) }
 }
