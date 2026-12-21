@@ -3,4 +3,4 @@
 ALTER TABLE approvals.approval_request DROP CONSTRAINT approval_four_eyes;
 ALTER TABLE approvals.approval_request ADD CONSTRAINT approval_four_eyes CHECK (
     decided_by IS NULL OR status IN ('CANCELED','EXPIRED','CONSUMED') OR decided_by <> requested_by
-    OR decision_note = 'self-approved by super admin');
+    OR COALESCE(decision_note, '') = 'self-approved by super admin');
