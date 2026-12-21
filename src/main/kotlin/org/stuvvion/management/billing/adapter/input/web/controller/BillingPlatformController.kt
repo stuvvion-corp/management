@@ -41,8 +41,9 @@ class BillingPlatformController(
     @PostMapping("/api/v1/platform/billing/runs")
     suspend fun runPeriod(
         @AuthenticationPrincipal jwt: Jwt, @RequestParam period: String,
+        @RequestParam(required = false) organizationId: UUID?, @RequestParam(defaultValue = "false") advance: Boolean,
         @RequestHeader("X-Correlation-Id", required = false) corr: String?,
-    ): RunResultResponse = run.run(period, RequestContext.actor(jwt), RequestContext.correlationId(corr))
+    ): RunResultResponse = run.run(period, RequestContext.actor(jwt), RequestContext.correlationId(corr), organizationId, advance)
         .let { RunResultResponse(it.period, it.created, it.skippedExisting, it.skippedEmpty) }
 
     @PostMapping("/api/v1/platform/billing/invoices/{id}/issue")
