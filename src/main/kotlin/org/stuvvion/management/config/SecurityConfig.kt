@@ -144,6 +144,7 @@ class SecurityConfig {
                     .hasAuthority("SCOPE_payments:read")
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/platform/payments/**")
                     .hasAuthority("SCOPE_payments:refund")
+                ex.pathMatchers(HttpMethod.GET, "/api/v1/payments/nuvei/client-config").hasAuthority("SCOPE_invoices:pay")
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/organizations/*/invoices/*/checkout", "/api/v1/organizations/*/invoices/*/pay-card")
                     .hasAuthority("SCOPE_invoices:pay")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/organizations/*/invoices", "/api/v1/organizations/*/invoices/*")
