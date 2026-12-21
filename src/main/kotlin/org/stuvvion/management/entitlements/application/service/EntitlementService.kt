@@ -132,6 +132,17 @@ class EntitlementService(
         return mutate(organizationId, subscriptionId, expectedVersion, actor, correlationId, now) { it.reactivated(actor.id, now) }
     }
 
+    override suspend fun activate(
+        organizationId: UUID,
+        subscriptionId: UUID,
+        expectedVersion: Long,
+        actor: Actor,
+        correlationId: String?,
+    ): Subscription {
+        val now = now()
+        return mutate(organizationId, subscriptionId, expectedVersion, actor, correlationId, now) { it.activatedFromTrial(actor.id, now) }
+    }
+
     override suspend fun list(organizationId: UUID, cursor: SubscriptionCursor?, limit: Int): SubscriptionPage {
         if (!organizations.exists(organizationId)) throw NotFoundException("organization")
         val size = limit.coerceIn(1, MAX_PAGE)
