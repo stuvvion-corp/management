@@ -20,24 +20,32 @@ class InvoicePaymentSettlement(
     private val audit: AuditRecorder,
     private val tx: TransactionRunner,
     private val clock: Clock,
+    private val subscriptions: org.stuvvion.management.entitlements.api.TenantSubscriptionsApi? = null,
 ) : PaymentSettlementListener {
 
     private val actor = Actor("payments", ActorType.SYSTEM)
 
     override suspend fun onSettled(settlement: PaymentSettlement) {
         if (settlement.purpose != PaymentPurpose.INVOICE || !settlement.succeeded) return
-        tx.inTransaction {
-            val invoice = invoices.find(settlement.referenceId, settlement.organizationId) ?: return@inTransaction
+        val paid = tx.inTransaction {
+            val invoice = invoices.find(settlement.referenceId, settlement.organizationId) ?: return@inTransaction null
             when (invoice.status) {
-                InvoiceStatus.PAID -> Unit
+                InvoiceStatus.PAID -> invoice
                 InvoiceStatus.ISSUED -> {
                     if (!invoices.updateStatus(invoice.id, invoice.version, InvoiceStatus.PAID, null, clock.instant())) throw ConflictException("invoice was modified concurrently")
                     audit.record(AuditRecord(actor, "billing.invoice.paid", "invoice", invoice.id.toString(), invoice.organizationId, AuditOutcome.SUCCESS, null,
                         mapOf("from" to invoice.status.name, "totalMinor" to invoice.totalMinor.toString(), "payment" to settlement.paymentId.toString())))
+                    invoice
                 }
-                else -> audit.record(AuditRecord(actor, "billing.invoice.payment_orphan", "invoice", invoice.id.toString(), invoice.organizationId,
-                    AuditOutcome.FAILURE, null, mapOf("status" to invoice.status.name, "payment" to settlement.paymentId.toString())))
+                else -> {
+                    audit.record(AuditRecord(actor, "billing.invoice.payment_orphan", "invoice", invoice.id.toString(), invoice.organizationId,
+                        AuditOutcome.FAILURE, null, mapOf("status" to invoice.status.name, "payment" to settlement.paymentId.toString())))
+                    null
+                }
             }
         }
+        // Primer pago de una suscripción sin prueba: la factura pagada la activa. Idempotente (sin suscripción pendiente no hace nada)
+        // y fuera de la transacción de la factura; si falla, la excepción sube y el proveedor/planificador reintenta.
+        if (paid != null) subscriptions?.confirmPayment(paid.organizationId, paid.appKey, actor.id, null)
     }
 }

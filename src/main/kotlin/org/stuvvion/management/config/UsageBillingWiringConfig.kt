@@ -65,4 +65,11 @@ class UsageBillingWiringConfig {
         val repo = R2dbcBillingRepository(db)
         return BillingService(repo, repo, gateway, subscriptions, pricing, usage, audit, tx, clock, integrationCharges = integrationCharges)
     }
+
+    @Bean
+    fun firstPaymentService(
+        db: DatabaseClient, subscriptions: org.stuvvion.management.entitlements.api.TenantSubscriptionsApi, pricing: PlanPricingApi,
+        billing: BillingService, clock: Clock,
+    ): org.stuvvion.management.billing.application.port.input.StartFirstPayment =
+        org.stuvvion.management.billing.application.service.FirstPaymentService(R2dbcBillingRepository(db), subscriptions, pricing, billing, clock)
 }

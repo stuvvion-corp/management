@@ -25,4 +25,7 @@ interface TenantSubscriptionsApi {
     suspend fun changePlan(
         organizationId: UUID, appKey: String, planVersionId: UUID, immediately: Boolean, actorId: String, correlationId: String?,
     ): TenantSubscriptionView
+
+    /** Primer pago confirmado: pasa una suscripción PENDING_PAYMENT a ACTIVE (el período empieza ahora). Idempotente: sin suscripción pendiente no hace nada. */
+    suspend fun confirmPayment(organizationId: UUID, appKey: String, actorId: String, correlationId: String?)
 }

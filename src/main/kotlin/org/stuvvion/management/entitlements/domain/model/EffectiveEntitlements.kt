@@ -35,7 +35,7 @@ data class EffectiveEntitlements(
             validity: Duration,
         ): EffectiveEntitlements {
             val status = subscription.effectiveStatus(now)
-            val effective = if (status == SubscriptionStatus.CANCELED) emptyList() else grants.sortedBy { it.key }
+            val effective = if (status == SubscriptionStatus.CANCELED || status == SubscriptionStatus.PENDING_PAYMENT) emptyList() else grants.sortedBy { it.key } // sin pago confirmado no hay concesiones
             val bounds = listOfNotNull(now.plus(validity), subscription.periodEnd?.takeIf { it.isAfter(now) }, subscription.trialEnd?.takeIf { it.isAfter(now) })
             return EffectiveEntitlements(
                 organizationId = subscription.organizationId, appKey = subscription.appKey,

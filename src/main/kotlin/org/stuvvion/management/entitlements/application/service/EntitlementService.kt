@@ -25,6 +25,7 @@ import org.stuvvion.management.entitlements.domain.model.ApplicationKey
 import org.stuvvion.management.entitlements.domain.model.Caller
 import org.stuvvion.management.entitlements.domain.model.EffectiveEntitlements
 import org.stuvvion.management.entitlements.domain.model.PeriodUnit
+import org.stuvvion.management.entitlements.domain.model.SubscriptionStatus
 import org.stuvvion.management.entitlements.domain.model.Subscription
 import org.stuvvion.management.entitlements.domain.model.SubscriptionEvent
 import org.stuvvion.management.entitlements.domain.model.SubscriptionEventType
@@ -64,7 +65,7 @@ class EntitlementService(
 
         val subscription = Subscription.start(
             Uuid7.next(now), organizationId, plan.appKey, plan.planVersionId,
-            PeriodUnit.fromName(plan.period), command.trialDays, actor.id, now,
+            PeriodUnit.fromName(plan.period), command.trialDays, actor.id, now, command.awaitPayment,
         )
         val saved = tx.inTransaction {
             if (subscriptions.findLive(organizationId, plan.appKey) != null) {
@@ -140,7 +141,10 @@ class EntitlementService(
         correlationId: String?,
     ): Subscription {
         val now = now()
-        return mutate(organizationId, subscriptionId, expectedVersion, actor, correlationId, now) { it.activatedFromTrial(actor.id, now) }
+        // Si espera el primer pago, el período se reinicia con la duración del plan.
+        val current = subscriptions.findById(organizationId, subscriptionId)
+        val unit = if (current?.status == SubscriptionStatus.PENDING_PAYMENT) plans.findAssignable(current.planVersionId, organizationId)?.let { PeriodUnit.fromName(it.period) } else null
+        return mutate(organizationId, subscriptionId, expectedVersion, actor, correlationId, now) { it.activatedFromTrial(actor.id, now, unit) }
     }
 
     override suspend fun list(organizationId: UUID, cursor: SubscriptionCursor?, limit: Int): SubscriptionPage {

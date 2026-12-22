@@ -64,8 +64,10 @@ class PaymentsWiringConfig {
         IntegrationPaymentSettlement(R2dbcInstallRepository(db), R2dbcInstallEventStore(db), audit, tx, clock)
 
     @Bean
-    fun invoicePaymentSettlement(db: DatabaseClient, audit: AuditRecorder, tx: TransactionRunner, clock: Clock): PaymentSettlementListener =
-        InvoicePaymentSettlement(R2dbcBillingRepository(db), audit, tx, clock)
+    fun invoicePaymentSettlement(
+        db: DatabaseClient, audit: AuditRecorder, tx: TransactionRunner, clock: Clock,
+        subscriptions: org.stuvvion.management.entitlements.api.TenantSubscriptionsApi,
+    ): PaymentSettlementListener = InvoicePaymentSettlement(R2dbcBillingRepository(db), audit, tx, clock, subscriptions)
 
     @Bean
     fun paymentProviders(
