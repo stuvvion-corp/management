@@ -47,7 +47,7 @@ data class ApiHealth(
     val series: List<ApiPoint>, val routes: List<RouteStats>, val callers: List<CallerStats>,
 )
 
-/** Cobros por su fecha de inicio. `notCompleted`: caducados o cancelados, también por tarjeta rechazada. */
+/** Cobros por su fecha de inicio. `notCompleted`: caducados o cancelados; una tarjeta rechazada deja el cobro pendiente. */
 data class PaymentTotals(val succeeded: Long, val notCompleted: Long, val pending: Long)
 data class TaxDocumentTotals(val authorized: Long, val rejected: Long, val pending: Long, val authorizationP50Seconds: Long?)
 
