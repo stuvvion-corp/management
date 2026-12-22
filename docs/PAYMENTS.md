@@ -17,7 +17,7 @@ payments: PENDING → SUCCEEDED | EXPIRED  → avisa a integraciones (instalaci�
 
 - Contexto nuevo `payments` (esquema `payments`, V16). `payments.api.PaymentsApi` (iniciar cobro) y `PaymentSettlementListener` (aviso de liquidación) son el único contrato con otros contextos; integraciones y facturación implementan el listener, no hay ciclos.
 - **Idempotencia:** un solo cobro abierto por (propósito, referencia) y un solo cobro exitoso por referencia (índices únicos parciales). Repetir la solicitud devuelve el mismo enlace. La clave idempotente enviada a Stripe es el id del cobro.
-- **Entrega al menos una vez:** el cobro se liquida en su transacción y luego se avisa a los contextos; si un oyente falla, el webhook devuelve 5xx (el proveedor reintenta) y un planificador (`management.payments.retry-interval`) reintenta los avisos pendientes. Los oyentes son idempotentes.
+- **Entrega al menos una vez:** el cobro se liquida en su transacción y luego se avisa a los contextos; si un oyente falla, el webhook pide un reintento (Stripe: 5xx; Nuvei: 409, porque con 5xx deja de reintentar) y un planificador (`management.payments.retry-interval`) reintenta los avisos pendientes. Los oyentes son idempotentes.
 - **Importe y moneda** del evento se comparan con lo cobrado; si no coinciden no se liquida y se audita `payment.amount_mismatch` (FAILURE).
 - **Pago tardío** (cobro ya expirado/cancelado que luego se paga): no activa nada; se audita `payment.late_success` / `integration.install.payment_orphan` / `billing.invoice.payment_orphan` para **conciliación y reembolso manual**.
 - Un intento **rechazado** no cierra el cobro (el cliente puede reintentar en el mismo enlace). Cierra el cobro la **expiración** (Stripe: sesión; Nuvei: `status 5` del Link to Pay, que expira a la hora de `PAYMENTS_CHECKOUT_TTL`) y rechaza la instalación, que el tenant puede volver a solicitar.
@@ -41,11 +41,11 @@ payments: PENDING → SUCCEEDED | EXPIRED  → avisa a integraciones (instalaci�
 2. Copiar su secreto a `STRIPE_WEBHOOK_SECRET`. Local: `stripe listen --forward-to localhost:8080/api/v1/payments/webhooks/stripe`.
 
 ### Nuvei
-1. Entregar a Nuvei la URL de callback `https://<API_HOST>/api/v1/payments/webhooks/nuvei` (la aprobada es `status: 1` + `status_detail: 3`). Si se limita por IP en Caddy (`NUVEI_WEBHOOK_CIDRS`), pedir a Nuvei sus IP de origen; la autenticidad la da `transaction.stoken`.
+1. Entregar a Nuvei la URL de callback `https://<API_HOST>/api/v1/payments/webhooks/nuvei` (la aprobada es `status: 1` + `status_detail: 3`). Si se limita por IP en Caddy (`NUVEI_WEBHOOK_CIDRS`), pedir a Nuvei sus IP de origen; la autenticidad la da `transaction.stoken`. Se aceptan los dos algoritmos de Paymentez: HMAC-SHA256 (por defecto en las cuentas nuevas) y MD5.
 2. Probar primero en sandbox.
 
 ## Seguridad
-- Webhooks **públicos pero autenticados**: la firma (Stripe, HMAC-SHA256 con tolerancia de 5 min y comparación en tiempo constante, admite varias `v1` por rotación) o el `advanceResponseChecksum` (Nuvei) se valida **antes** de tocar la base. Sin firma válida: 400 y sin efectos. No se registra el cuerpo ni las cabeceras. Exentos del rate limit por IP (la validación es barata); limitar por IP en el borde.
+- Webhooks **públicos pero autenticados**: la firma (Stripe, HMAC-SHA256 con tolerancia de 5 min y comparación en tiempo constante, admite varias `v1` por rotación) o el `advanceResponseChecksum` (Nuvei) se valida **antes** de tocar la base. Sin firma válida: 400 (203 en Nuvei, el código que documenta) y sin efectos. No se registra el cuerpo ni las cabeceras. Exentos del rate limit por IP (la validación es barata); limitar por IP en el borde.
 - Scope nuevo `invoices:pay` (cliente de tenant) para `POST /organizations/{id}/invoices/{invoiceId}/checkout`; la organización del token debe coincidir con la de la URL y las facturas ajenas responden 404. **Asignar el scope al cliente de la aplicación del tenant en Keycloak** (la definición ya está en el realm).
 - No se persiste el correo del pagador ni datos de tarjeta; solo ids del proveedor y la URL de pago. Los errores del proveedor se devuelven como 502 genérico.
 - Auditoría: `payment.checkout.started`, `payment.settled`, `payment.attempt_declined`, `payment.amount_mismatch`, `payment.late_success`, `integration.install.payment_settled|failed`, `billing.invoice.paid` (actor SYSTEM `payments`/`payments:<proveedor>`).

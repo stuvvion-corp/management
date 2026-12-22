@@ -30,7 +30,7 @@ class NuveiWebhookParser(private val appCode: String, private val appKey: String
         val stoken = tx.str("stoken") ?: return WebhookParse.Rejected
         val userId = (root["user"] as? JsonObject)?.str("id") ?: return WebhookParse.Rejected
         if (tx.str("application_code") != appCode) return WebhookParse.Rejected
-        if (!NuveiAuth.constantTimeEquals(NuveiAuth.stoken(id, appCode, userId, appKey), stoken)) return WebhookParse.Rejected
+        if (!NuveiAuth.stokenMatches(stoken, id, appCode, userId, appKey)) return WebhookParse.Rejected
 
         val status = tx.str("status")?.toIntOrNull() ?: return WebhookParse.Ignored
         val detail = tx.str("status_detail")?.toIntOrNull()

@@ -8,7 +8,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.http.client.reactive.ReactorClientHttpConnector
 import org.springframework.web.reactive.function.client.WebClient
+import reactor.netty.http.client.HttpClient
 import org.stuvvion.management.approvals.api.ApprovalApi
 import org.stuvvion.management.audit.api.AuditRecorder
 import org.stuvvion.management.billing.adapter.output.persistence.R2dbcBillingRepository
@@ -110,7 +112,9 @@ class PaymentsWiringConfig {
             if (nuveiEnabled) {
                 check(nuveiAppCode.isNotBlank() && nuveiAppKey.isNotBlank()) { "nuvei app-code and app-key are required" }
                 val cfg = NuveiConfig(nuveiAppCode, nuveiAppKey, nuveiLtpUrl, nuveiCardsUrl, nuveiVat, nuveiFallbackEmail.ifBlank { null })
-                val http = NuveiHttp(WebClient.builder().build(), cfg, clock)
+                // Reactor Netty reenvía por su cuenta una petición si se corta la conexión: con un cobro eso podría duplicarlo.
+                val connector = ReactorClientHttpConnector(HttpClient.create().disableRetry(true))
+                val http = NuveiHttp(WebClient.builder().clientConnector(connector).build(), cfg, clock)
                 gateways += NuveiCheckoutGateway(http, cfg)
                 cardGateways += org.stuvvion.management.payments.adapter.output.nuvei.NuveiCardChargeGateway(http, cfg)
                 refundGateways += NuveiRefundGateway(http, cfg)
