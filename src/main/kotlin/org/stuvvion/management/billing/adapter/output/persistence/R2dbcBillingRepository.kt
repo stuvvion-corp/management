@@ -181,7 +181,7 @@ class R2dbcBillingRepository(private val db: DatabaseClient) : InvoiceRepository
         const val INSERT_INVOICE = """
         INSERT INTO billing.invoice (id, organization_id, app_key, period, subscription_id, plan_version_id, status, currency, total_minor, created_by, created_at, updated_at)
         VALUES (:id, :org, :app, :period, :sub, :pv, :status, :cur, :total, :by, :now, :now)
-        ON CONFLICT (organization_id, app_key, period) DO NOTHING
+        ON CONFLICT (organization_id, app_key, period) WHERE status <> 'VOID' DO NOTHING
     """
 
         const val INSERT_LINE = """

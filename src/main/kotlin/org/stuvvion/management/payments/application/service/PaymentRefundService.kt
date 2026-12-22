@@ -42,6 +42,7 @@ class PaymentRefundService(
     private val clock: Clock,
     /** Plazo máximo desde el cobro para reembolsar (≤ 48 h: ventana para anular la factura ante el SRI). */
     private val refundWindow: Duration = Duration.ofHours(48),
+    private val listeners: List<org.stuvvion.management.payments.api.RefundSettlementListener> = emptyList(),
 ) : RefundPayment, ConfirmManualRefund {
 
     private val gatewayByProvider = gateways.associateBy { it.provider }
@@ -88,7 +89,21 @@ class PaymentRefundService(
     }
 
     /** Aplica el resultado del proveedor. Idempotente: un reembolso final no cambia. */
-    suspend fun apply(refund: Refund, result: ProviderRefundResult, actor: Actor, correlationId: String?): Refund = tx.inTransaction {
+    suspend fun apply(refund: Refund, result: ProviderRefundResult, actor: Actor, correlationId: String?): Refund {
+        val saved = applyResult(refund, result, actor, correlationId)
+        if (saved.status == RefundStatus.SUCCEEDED) notifyRefunded(saved)
+        return saved
+    }
+
+    /** Avisa a facturación (fuera de la transacción del reembolso): un reembolso total anula la factura. Idempotente. */
+    private suspend fun notifyRefunded(refund: Refund) {
+        if (listeners.isEmpty()) return
+        val payment = payments.findById(refund.paymentId) ?: return
+        val refunded = refunds.refundedTotals(listOf(payment.id))[payment.id] ?: 0L
+        listeners.forEach { it.onRefunded(payment.id, payment.purpose, payment.referenceId, payment.organizationId, refunded >= payment.amountMinor) }
+    }
+
+    private suspend fun applyResult(refund: Refund, result: ProviderRefundResult, actor: Actor, correlationId: String?): Refund = tx.inTransaction {
         val current = refunds.findById(refund.id) ?: throw NotFoundException("refund")
         if (current.isFinal) return@inTransaction current
         val next = when (result.outcome) {
@@ -106,7 +121,7 @@ class PaymentRefundService(
     override suspend fun confirm(refundId: UUID, reference: String, actor: Actor, correlationId: String?): Refund {
         val ref = reference.trim()
         if (ref.length !in 3..200) throw InvalidInputException("reference is required (3-200 characters)")
-        return tx.inTransaction {
+        val done = tx.inTransaction {
             val current = refunds.findById(refundId) ?: throw NotFoundException("refund")
             if (current.status != RefundStatus.MANUAL_REQUIRED) throw ConflictException("refund is not waiting for manual confirmation")
             if (current.requestedBy == actor.id) throw ConflictException("the person who requested the refund cannot confirm it") // cuatro ojos
@@ -114,6 +129,8 @@ class PaymentRefundService(
             record(actor, "payment.refund.manual_confirmed", saved, correlationId, AuditOutcome.SUCCESS)
             saved
         }
+        notifyRefunded(done)
+        return done
     }
 
     private suspend fun record(actor: Actor, action: String, r: Refund, correlationId: String?, outcome: AuditOutcome) =
