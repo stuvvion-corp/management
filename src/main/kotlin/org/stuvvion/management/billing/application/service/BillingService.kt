@@ -168,6 +168,7 @@ class BillingService(
 
     override suspend fun void(id: UUID, expectedVersion: Long, reason: String, actor: Actor, correlationId: String?): Invoice {
         if (reason.isBlank() || reason.length > 500) throw InvalidInputException("reason is required (max 500)")
+        if (invoices.find(id, null)?.status == InvoiceStatus.PAID) throw ConflictException("a paid invoice is voided by refunding its payment")
         return transition(id, expectedVersion, InvoiceStatus.VOID, reason, actor, correlationId)
     }
 

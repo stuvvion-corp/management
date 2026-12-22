@@ -16,7 +16,7 @@ internal class FakeInvoices : InvoiceRepository, RateRepository {
     override suspend fun upsert(rate: Rate): Rate { rates[rate.planVersionId to rate.metric] = rate; return rate }
     override suspend fun forPlanVersion(planVersionId: UUID) = rates.filterKeys { it.first == planVersionId }.mapKeys { it.key.second }
     override suspend fun insertIfAbsent(invoice: Invoice): Boolean {
-        if (invoices.values.any { it.organizationId == invoice.organizationId && it.appKey == invoice.appKey && it.period == invoice.period }) return false
+        if (invoices.values.any { it.organizationId == invoice.organizationId && it.appKey == invoice.appKey && it.period == invoice.period && it.status != InvoiceStatus.VOID }) return false
         invoices[invoice.id] = invoice; return true
     }
     override suspend fun find(id: UUID, organizationId: UUID?) = invoices[id]?.takeIf { organizationId == null || it.organizationId == organizationId }

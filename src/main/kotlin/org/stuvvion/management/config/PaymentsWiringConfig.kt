@@ -140,9 +140,14 @@ class PaymentsWiringConfig {
     fun paymentRefundService(
         db: DatabaseClient, providers: PaymentProviders, approvals: ApprovalApi, audit: AuditRecorder, tx: TransactionRunner, clock: Clock,
         @Value("\${management.payments.refund-window:PT48H}") refundWindow: Duration,
+        refundListeners: List<org.stuvvion.management.payments.api.RefundSettlementListener>,
     ) = PaymentRefundService(R2dbcPaymentRepository(db), R2dbcRefundRepository(db), providers.refunds, approvals, audit, tx, clock,
         // Tope de 48 h: el reembolso debe caber en el plazo máximo para anular la factura ante el SRI.
-        refundWindow.coerceIn(Duration.ofHours(1), MAX_REFUND_WINDOW))
+        refundWindow.coerceIn(Duration.ofHours(1), MAX_REFUND_WINDOW), refundListeners)
+
+    @Bean
+    fun invoiceRefundSettlement(db: DatabaseClient, audit: AuditRecorder, tx: TransactionRunner, clock: Clock): org.stuvvion.management.payments.api.RefundSettlementListener =
+        org.stuvvion.management.billing.application.service.InvoiceRefundSettlement(R2dbcBillingRepository(db), audit, tx, clock)
 
     @Bean
     fun paymentQueryService(db: DatabaseClient) = PaymentQueryService(R2dbcPaymentRepository(db), R2dbcRefundRepository(db))
