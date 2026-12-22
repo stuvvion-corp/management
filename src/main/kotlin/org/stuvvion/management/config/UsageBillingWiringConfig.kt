@@ -11,6 +11,7 @@ import org.stuvvion.management.billing.adapter.output.payment.FakePaymentGateway
 import org.stuvvion.management.billing.adapter.output.persistence.R2dbcBillingRepository
 import org.stuvvion.management.billing.application.port.output.PaymentGatewayPort
 import org.stuvvion.management.billing.application.service.BillingService
+import org.stuvvion.management.billing.application.service.TaxInvoicing
 import org.stuvvion.management.catalog.api.ApplicationLookup
 import org.stuvvion.management.entitlements.adapter.output.persistence.R2dbcBillableSubscriptions
 import org.stuvvion.management.entitlements.api.BillableSubscriptionsApi
@@ -60,10 +61,10 @@ class UsageBillingWiringConfig {
     fun billingService(
         db: DatabaseClient, gateway: PaymentGatewayPort, subscriptions: BillableSubscriptionsApi, pricing: PlanPricingApi,
         usage: UsageService, audit: AuditRecorder, tx: TransactionRunner, clock: Clock,
-        integrationCharges: IntegrationChargesApi,
+        integrationCharges: IntegrationChargesApi, tax: TaxInvoicing,
     ): BillingService {
         val repo = R2dbcBillingRepository(db)
-        return BillingService(repo, repo, gateway, subscriptions, pricing, usage, audit, tx, clock, integrationCharges = integrationCharges)
+        return BillingService(repo, repo, gateway, subscriptions, pricing, usage, audit, tx, clock, integrationCharges = integrationCharges, tax = tax)
     }
 
     @Bean

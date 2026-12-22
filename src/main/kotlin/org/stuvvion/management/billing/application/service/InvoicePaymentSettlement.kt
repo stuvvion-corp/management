@@ -21,6 +21,7 @@ class InvoicePaymentSettlement(
     private val tx: TransactionRunner,
     private val clock: Clock,
     private val subscriptions: org.stuvvion.management.entitlements.api.TenantSubscriptionsApi? = null,
+    private val tax: TaxInvoicing = TaxInvoicing.Disabled,
 ) : PaymentSettlementListener {
 
     private val actor = Actor("payments", ActorType.SYSTEM)
@@ -35,6 +36,7 @@ class InvoicePaymentSettlement(
                     if (!invoices.updateStatus(invoice.id, invoice.version, InvoiceStatus.PAID, null, clock.instant())) throw ConflictException("invoice was modified concurrently")
                     audit.record(AuditRecord(actor, "billing.invoice.paid", "invoice", invoice.id.toString(), invoice.organizationId, AuditOutcome.SUCCESS, null,
                         mapOf("from" to invoice.status.name, "totalMinor" to invoice.totalMinor.toString(), "payment" to settlement.paymentId.toString())))
+                    tax.onPaid(invoice, TaxInvoicing.CARD)
                     invoice
                 }
                 else -> {

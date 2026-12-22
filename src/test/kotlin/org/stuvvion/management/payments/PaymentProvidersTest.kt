@@ -101,6 +101,26 @@ class PaymentProvidersTest {
         assertEquals(WebhookParse.Ignored, nuvei.parse(webhook(devRef = "not-a-uuid")))
     }
 
+    @Test fun `nuvei accepts the HMAC stoken of new accounts`() {
+        // Ejemplo publicado por Paymentez para el algoritmo nuevo.
+        assertEquals("6ce8b2b742cf4d99462b19146ee98a7e340f8ff92586416dba4f02bc88ddf9a1", NuveiAuth.hmacStoken("123", "HF", "123456", "2GYx7SdjmbucLKE924JVFcmCl8t6nB"))
+        val legacy = NuveiAuth.stoken("RB-1", appCode, "org-1", appKey)
+        val signed = webhook().body.replace(legacy, NuveiAuth.hmacStoken("RB-1", appCode, "org-1", appKey))
+        assertEquals(WebhookOutcome.SUCCEEDED, (nuvei.parse(WebhookRequest(emptyMap(), emptyMap(), signed)) as WebhookParse.Verified).event.outcome)
+        assertEquals(WebhookParse.Rejected, nuvei.parse(WebhookRequest(emptyMap(), emptyMap(), webhook().body.replace(legacy, "0".repeat(64)))))
+    }
+
+    /** Con 5xx Nuvei deja de reintentar y el pago del plan se perdería: un fallo nuestro responde 409. */
+    @Test fun `nuvei gets the status codes it documents`() = kotlinx.coroutines.runBlocking {
+        fun controller(result: () -> org.stuvvion.management.payments.application.result.WebhookResult) =
+            org.stuvvion.management.payments.adapter.input.web.controller.PaymentWebhookController(object : org.stuvvion.management.payments.application.port.input.ProcessWebhook {
+                override suspend fun process(provider: org.stuvvion.management.payments.domain.model.PaymentProvider, request: WebhookRequest) = result()
+            })
+        assertEquals(200, controller { org.stuvvion.management.payments.application.result.WebhookResult.PROCESSED }.nuvei("{}").statusCode.value())
+        assertEquals(203, controller { org.stuvvion.management.payments.application.result.WebhookResult.REJECTED }.nuvei("{}").statusCode.value())
+        assertEquals(409, controller { error("database down") }.nuvei("{}").statusCode.value())
+    }
+
     @Test fun `nuvei stoken and auth token follow the documented formulas`() {
         // Ejemplo de la documentación: md5("123_HF_123456_2GYx7SdjmbucLKE924JVFcmCl8t6nB")
         assertEquals("e242e78ae5f1ed162966f0eacaa0af01", NuveiAuth.stoken("123", "HF", "123456", "2GYx7SdjmbucLKE924JVFcmCl8t6nB"))

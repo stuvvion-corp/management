@@ -5,6 +5,7 @@ import java.util.UUID
 data class InvoiceResponse(
     val id: UUID,
     val organizationId: UUID,
+    val appKey: String,
     val period: String,
     val status: String,
     val currency: String,

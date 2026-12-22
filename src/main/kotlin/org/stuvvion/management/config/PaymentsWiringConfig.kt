@@ -8,12 +8,15 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.http.client.reactive.ReactorClientHttpConnector
 import org.springframework.web.reactive.function.client.WebClient
+import reactor.netty.http.client.HttpClient
 import org.stuvvion.management.approvals.api.ApprovalApi
 import org.stuvvion.management.audit.api.AuditRecorder
 import org.stuvvion.management.billing.adapter.output.persistence.R2dbcBillingRepository
 import org.stuvvion.management.billing.application.service.InvoiceCheckoutService
 import org.stuvvion.management.billing.application.service.InvoicePaymentSettlement
+import org.stuvvion.management.billing.application.service.TaxInvoicing
 import org.stuvvion.management.integrations.adapter.output.persistence.R2dbcInstallEventStore
 import org.stuvvion.management.integrations.adapter.output.persistence.R2dbcInstallRepository
 import org.stuvvion.management.integrations.application.service.IntegrationPaymentSettlement
@@ -66,8 +69,8 @@ class PaymentsWiringConfig {
     @Bean
     fun invoicePaymentSettlement(
         db: DatabaseClient, audit: AuditRecorder, tx: TransactionRunner, clock: Clock,
-        subscriptions: org.stuvvion.management.entitlements.api.TenantSubscriptionsApi,
-    ): PaymentSettlementListener = InvoicePaymentSettlement(R2dbcBillingRepository(db), audit, tx, clock, subscriptions)
+        subscriptions: org.stuvvion.management.entitlements.api.TenantSubscriptionsApi, tax: TaxInvoicing,
+    ): PaymentSettlementListener = InvoicePaymentSettlement(R2dbcBillingRepository(db), audit, tx, clock, subscriptions, tax)
 
     @Bean
     fun paymentProviders(
@@ -109,7 +112,9 @@ class PaymentsWiringConfig {
             if (nuveiEnabled) {
                 check(nuveiAppCode.isNotBlank() && nuveiAppKey.isNotBlank()) { "nuvei app-code and app-key are required" }
                 val cfg = NuveiConfig(nuveiAppCode, nuveiAppKey, nuveiLtpUrl, nuveiCardsUrl, nuveiVat, nuveiFallbackEmail.ifBlank { null })
-                val http = NuveiHttp(WebClient.builder().build(), cfg, clock)
+                // Reactor Netty reenvía por su cuenta una petición si se corta la conexión: con un cobro eso podría duplicarlo.
+                val connector = ReactorClientHttpConnector(HttpClient.create().disableRetry(true))
+                val http = NuveiHttp(WebClient.builder().clientConnector(connector).build(), cfg, clock)
                 gateways += NuveiCheckoutGateway(http, cfg)
                 cardGateways += org.stuvvion.management.payments.adapter.output.nuvei.NuveiCardChargeGateway(http, cfg)
                 refundGateways += NuveiRefundGateway(http, cfg)
@@ -146,8 +151,8 @@ class PaymentsWiringConfig {
         refundWindow.coerceIn(Duration.ofHours(1), MAX_REFUND_WINDOW), refundListeners)
 
     @Bean
-    fun invoiceRefundSettlement(db: DatabaseClient, audit: AuditRecorder, tx: TransactionRunner, clock: Clock): org.stuvvion.management.payments.api.RefundSettlementListener =
-        org.stuvvion.management.billing.application.service.InvoiceRefundSettlement(R2dbcBillingRepository(db), audit, tx, clock)
+    fun invoiceRefundSettlement(db: DatabaseClient, audit: AuditRecorder, tx: TransactionRunner, clock: Clock, tax: TaxInvoicing): org.stuvvion.management.payments.api.RefundSettlementListener =
+        org.stuvvion.management.billing.application.service.InvoiceRefundSettlement(R2dbcBillingRepository(db), audit, tx, clock, tax)
 
     @Bean
     fun paymentQueryService(db: DatabaseClient) = PaymentQueryService(R2dbcPaymentRepository(db), R2dbcRefundRepository(db))
@@ -166,7 +171,8 @@ class PaymentsWiringConfig {
     @ConditionalOnProperty(name = ["management.payments.enabled"], havingValue = "true")
     fun paymentNotificationRetryScheduler(service: PaymentService, lock: DistributedLock) = PaymentNotificationRetryScheduler(service, lock)
 
-    @Bean fun invoiceCheckoutService(db: DatabaseClient, payments: PaymentService) = InvoiceCheckoutService(R2dbcBillingRepository(db), payments)
+    @Bean fun invoiceCheckoutService(db: DatabaseClient, payments: PaymentService, tax: TaxInvoicing) =
+        InvoiceCheckoutService(R2dbcBillingRepository(db), payments, tax)
 
     private companion object {
         val MIN_TTL: Duration = Duration.ofMinutes(30) // mínimo de Stripe para expires_at
