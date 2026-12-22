@@ -69,6 +69,8 @@ class PaymentRefundAndReconciliationTest {
         override suspend fun findByKey(paymentId: UUID, requestKey: String) = rows.values.firstOrNull { it.paymentId == paymentId && it.requestKey == requestKey }
         override suspend fun listForPayment(paymentId: UUID) = rows.values.filter { it.paymentId == paymentId }
         override suspend fun committedTotal(paymentId: UUID) = rows.values.filter { it.paymentId == paymentId && it.status != RefundStatus.FAILED }.sumOf { it.amountMinor }
+        override suspend fun refundedTotals(paymentIds: Collection<UUID>): Map<UUID, Long> =
+            rows.values.filter { it.paymentId in paymentIds && it.status == RefundStatus.SUCCEEDED }.groupBy { it.paymentId }.mapValues { (_, v) -> v.sumOf { it.amountMinor } }
         override suspend fun update(refund: Refund, expectedVersion: Long) = refund.copy(version = expectedVersion + 1).also { rows[it.id] = it }
         override suspend fun listPendingAtProvider(before: Instant, limit: Int) = rows.values.filter { it.status == RefundStatus.PENDING && it.providerRefundId != null }
     }
