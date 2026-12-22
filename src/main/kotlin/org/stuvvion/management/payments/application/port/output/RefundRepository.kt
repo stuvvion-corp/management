@@ -14,6 +14,8 @@ interface RefundRepository {
     suspend fun listForPayment(paymentId: UUID): List<Refund>
     /** Reembolsado o en curso (todo menos FAILED). */
     suspend fun committedTotal(paymentId: UUID): Long
+    /** Importe ya reembolsado (solo SUCCEEDED) por cobro, para mostrar «Reembolsado» en las listas. Los cobros sin reembolsos no aparecen. */
+    suspend fun refundedTotals(paymentIds: Collection<UUID>): Map<UUID, Long>
     suspend fun update(refund: Refund, expectedVersion: Long): Refund?
     /** PENDING con id de proveedor, creados antes de [before]: candidatos a conciliar. */
     suspend fun listPendingAtProvider(before: java.time.Instant, limit: Int): List<Refund>

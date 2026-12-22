@@ -9,6 +9,8 @@ import org.stuvvion.management.entitlements.application.command.ChangePlanComman
 import org.stuvvion.management.entitlements.application.command.ChangeTiming
 import org.stuvvion.management.entitlements.application.port.input.AssignSubscription
 import org.stuvvion.management.entitlements.application.port.input.ChangeSubscriptionPlan
+import org.stuvvion.management.entitlements.application.port.input.ReactivateSubscription
+import org.stuvvion.management.entitlements.domain.model.SubscriptionStatus
 import org.stuvvion.management.entitlements.application.port.output.SubscriptionRepository
 import org.stuvvion.management.entitlements.domain.model.Subscription
 import org.stuvvion.management.plans.api.PlanCatalogApi
@@ -22,6 +24,7 @@ class TenantSubscriptionsService(
     private val subscriptions: SubscriptionRepository,
     private val assign: AssignSubscription,
     private val change: ChangeSubscriptionPlan,
+    private val activator: ReactivateSubscription,
     private val plans: PlanCatalogApi,
     private val pricing: PlanPricingApi,
     private val clock: Clock,
@@ -41,7 +44,7 @@ class TenantSubscriptionsService(
         val free = pricing.price(planVersionId)?.amountMinor == 0L
         val saved = assign.assign(
             organizationId,
-            AssignSubscriptionCommand(planVersionId, if (free) 0 else trialDays.coerceIn(0, Subscription.MAX_TRIAL_DAYS)),
+            AssignSubscriptionCommand(planVersionId, if (free) 0 else trialDays.coerceIn(0, Subscription.MAX_TRIAL_DAYS), awaitPayment = !free && trialDays <= 0),
             Actor(actorId, ActorType.PLATFORM_USER),
             correlationId,
         )
@@ -60,6 +63,12 @@ class TenantSubscriptionsService(
             Actor(actorId, ActorType.PLATFORM_USER), correlationId,
         )
         return saved.toView()
+    }
+
+    override suspend fun confirmPayment(organizationId: UUID, appKey: String, actorId: String, correlationId: String?) {
+        val current = subscriptions.findLive(organizationId, appKey) ?: return
+        if (current.status != SubscriptionStatus.PENDING_PAYMENT) return
+        activator.activate(organizationId, current.id, current.version, Actor(actorId, ActorType.SYSTEM), correlationId)
     }
 
     private fun Subscription.toView() = TenantSubscriptionView(

@@ -86,7 +86,7 @@ class TenantAuthWiringConfig {
         @Value("\${management.tenantauth.max-failed-attempts:5}") maxFailed: Int,
         @Value("\${management.tenantauth.lock-minutes:15}") lockMinutes: Long,
         @Value("\${management.tenantauth.refresh-ttl-days:7}") refreshDays: Long,
-        @Value("\${management.tenantauth.self-service-trial-days:14}") trialDays: Int,
+        @Value("\${management.tenantauth.self-service-trial-days:0}") trialDays: Int,
         @Value("\${management.tenantauth.launch.stuvgraph-url:}") stuvgraphUrl: String,
         @Value("\${management.tenantauth.launch.stuvcommerce-url:}") stuvcommerceUrl: String,
     ): TenantAuthSettings {
@@ -114,7 +114,7 @@ class TenantAuthWiringConfig {
     @Bean
     fun tenantSubscriptionsApi(
         db: DatabaseClient, assign: EntitlementService, plans: PlanCatalogApi, pricing: PlanPricingApi, clock: Clock,
-    ): TenantSubscriptionsApi = TenantSubscriptionsService(R2dbcSubscriptionRepository(db), assign, assign, plans, pricing, clock)
+    ): TenantSubscriptionsApi = TenantSubscriptionsService(R2dbcSubscriptionRepository(db), assign, assign, assign, plans, pricing, clock)
 
     @Bean
     fun tenantRegistrationService(

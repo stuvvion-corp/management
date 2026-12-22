@@ -48,6 +48,13 @@ class R2dbcRefundRepository(private val db: DatabaseClient) : RefundRepository {
         db.sql("SELECT COALESCE(SUM(amount_minor), 0) AS total FROM payments.refund WHERE payment_id = :pid AND status <> 'FAILED'")
             .bind("pid", paymentId).map { row, _ -> row.get("total", Long::class.javaObjectType)!! }.awaitOne()
 
+    override suspend fun refundedTotals(paymentIds: Collection<UUID>): Map<UUID, Long> =
+        if (paymentIds.isEmpty()) emptyMap()
+        else db.sql("SELECT payment_id, SUM(amount_minor) AS total FROM payments.refund WHERE status = 'SUCCEEDED' AND payment_id IN (:ids) GROUP BY payment_id")
+            .bind("ids", paymentIds.toList())
+            .map { row, _ -> row.get("payment_id", UUID::class.java)!! to row.get("total", Long::class.javaObjectType)!! }
+            .flow().toList().toMap()
+
     override suspend fun update(refund: Refund, expectedVersion: Long): Refund? {
         var spec = db.sql(UPDATE).bind("id", refund.id).bind("status", refund.status.name).bind("uat", refund.updatedAt.atOffset(ZoneOffset.UTC)).bind("expected", expectedVersion)
         spec = refund.providerRefundId?.let { spec.bind("pr", it) } ?: spec.bindNull("pr", String::class.java)

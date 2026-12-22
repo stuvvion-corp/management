@@ -10,4 +10,5 @@ interface QueryPayments {
     suspend fun list(query: ListPaymentsQuery): PaymentPage
     suspend fun get(id: UUID): Payment
     suspend fun refunds(paymentId: UUID): List<Refund>
+    suspend fun refundedTotals(paymentIds: Collection<UUID>): Map<UUID, Long>
 }

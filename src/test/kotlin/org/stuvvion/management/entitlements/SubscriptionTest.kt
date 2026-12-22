@@ -25,6 +25,24 @@ class SubscriptionTest {
     }
 
     @Test
+    fun `without trial and awaiting payment it starts PENDING_PAYMENT, is not operable and activates on payment with a fresh period`() {
+        val pending = Subscription.start(UUID.randomUUID(), UUID.randomUUID(), "cms", UUID.randomUUID(), PeriodUnit.MONTH, 0, "owner", now, awaitPayment = true)
+        assertEquals(SubscriptionStatus.PENDING_PAYMENT, pending.status)
+        assertEquals(false, pending.status.isOperable)
+        assertThrows(ConflictException::class.java) { pending.suspended("no payment yet", "admin", now) }
+        val paidAt = now.plusSeconds(3_600)
+        val active = pending.activatedFromTrial("payments", paidAt, PeriodUnit.MONTH).subscription
+        assertEquals(SubscriptionStatus.ACTIVE, active.status)
+        assertEquals(paidAt, active.periodStart)
+        assertEquals(PeriodUnit.MONTH.after(paidAt), active.periodEnd)
+    }
+
+    @Test
+    fun `a trial still wins over awaitPayment`() {
+        assertEquals(SubscriptionStatus.TRIAL, Subscription.start(UUID.randomUUID(), UUID.randomUUID(), "cms", UUID.randomUUID(), PeriodUnit.MONTH, 7, "owner", now, awaitPayment = true).status)
+    }
+
+    @Test
     fun `rejects trial days out of range`() {
         assertThrows(InvalidInputException::class.java) { sub(91) }
     }

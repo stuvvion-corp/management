@@ -5,7 +5,9 @@ enum class SubscriptionStatus {
     ACTIVE,
     PAST_DUE,
     SUSPENDED,
-    CANCELED;
+    CANCELED,
+    /** Contratada sin período de prueba y aún sin el primer pago: no da acceso, no se factura y no es operable hasta que se cobre. */
+    PENDING_PAYMENT;
 
     val isLive: Boolean get() = this != CANCELED
 

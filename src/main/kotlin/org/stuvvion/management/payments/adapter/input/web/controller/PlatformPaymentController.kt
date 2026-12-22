@@ -61,11 +61,12 @@ class PlatformPaymentController(
             organizationId, status?.let { enumOf<PaymentStatus>(it, "status") }, provider?.let { enumOf<PaymentProvider>(it, "provider") },
             olderThanMinutes?.let { clock.instant().minus(Duration.ofMinutes(it)) }, decoded, limit,
         ))
-        return PaymentPageResponse(page.items.map { it.toResponse() }, page.next?.let { CursorCodec.encode(it.createdAt, it.id) })
+        val refunded = query.refundedTotals(page.items.map { it.id })
+        return PaymentPageResponse(page.items.map { it.toResponse(refunded[it.id] ?: 0) }, page.next?.let { CursorCodec.encode(it.createdAt, it.id) })
     }
 
     @GetMapping("/{id}")
-    suspend fun get(@PathVariable id: UUID): PaymentResponse = query.get(id).toResponse()
+    suspend fun get(@PathVariable id: UUID): PaymentResponse = query.get(id).let { it.toResponse(query.refundedTotals(listOf(it.id))[it.id] ?: 0) }
 
     @GetMapping("/{id}/refunds")
     suspend fun refunds(@PathVariable id: UUID): List<RefundResponse> = query.refunds(id).map { it.toResponse() }

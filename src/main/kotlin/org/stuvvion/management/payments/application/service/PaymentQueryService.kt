@@ -22,6 +22,8 @@ class PaymentQueryService(private val payments: PaymentRepository, private val r
 
     override suspend fun get(id: UUID): Payment = payments.findById(id) ?: throw NotFoundException("payment")
 
+    override suspend fun refundedTotals(paymentIds: Collection<UUID>): Map<UUID, Long> = refunds.refundedTotals(paymentIds)
+
     override suspend fun refunds(paymentId: UUID): List<Refund> {
         get(paymentId)
         return refunds.listForPayment(paymentId)

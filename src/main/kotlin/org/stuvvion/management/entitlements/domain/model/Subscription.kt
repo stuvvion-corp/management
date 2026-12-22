@@ -73,8 +73,15 @@ data class Subscription(
     }
 
     /** Convierte una prueba (o una prueba vencida) en suscripción activa. Reutiliza el evento REACTIVATED (la restricción de BD no admite uno nuevo). */
-    fun activatedFromTrial(by: String, now: Instant): Transition {
-        if (status != SubscriptionStatus.TRIAL && status != SubscriptionStatus.PAST_DUE) throw ConflictException("only a trial or past-due subscription can be activated")
+    fun activatedFromTrial(by: String, now: Instant, unit: PeriodUnit? = null): Transition {
+        if (status == SubscriptionStatus.PENDING_PAYMENT) {
+            // Primer pago confirmado: el período empieza ahora (no cuando se creó la solicitud).
+            return Transition(
+                copy(status = SubscriptionStatus.ACTIVE, periodStart = now, periodEnd = unit?.after(now) ?: periodEnd, trialEnd = null, updatedAt = now),
+                SubscriptionEventType.REACTIVATED,
+            )
+        }
+        if (status != SubscriptionStatus.TRIAL && status != SubscriptionStatus.PAST_DUE) throw ConflictException("only a trial, past-due or payment-pending subscription can be activated")
         return Transition(copy(status = SubscriptionStatus.ACTIVE, trialEnd = null, updatedAt = now), SubscriptionEventType.REACTIVATED)
     }
 
@@ -113,12 +120,17 @@ data class Subscription(
             trialDays: Int,
             by: String,
             now: Instant,
+            awaitPayment: Boolean = false,
         ): Subscription {
             if (trialDays !in 0..MAX_TRIAL_DAYS) throw InvalidInputException("trialDays must be between 0 and $MAX_TRIAL_DAYS")
             return Subscription(
                 id = id, organizationId = organizationId, appKey = ApplicationKey.require(appKey),
                 planVersionId = planVersionId,
-                status = if (trialDays > 0) SubscriptionStatus.TRIAL else SubscriptionStatus.ACTIVE,
+                status = when {
+                    trialDays > 0 -> SubscriptionStatus.TRIAL
+                    awaitPayment -> SubscriptionStatus.PENDING_PAYMENT
+                    else -> SubscriptionStatus.ACTIVE
+                },
                 periodStart = now, periodEnd = period?.after(now),
                 trialEnd = if (trialDays > 0) now.plusSeconds(trialDays * 86_400L) else null,
                 cancelAtPeriodEnd = false, pendingPlanVersionId = null,
