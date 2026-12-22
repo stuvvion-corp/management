@@ -21,6 +21,7 @@ class InvoiceRefundSettlement(
     private val audit: AuditRecorder,
     private val tx: TransactionRunner,
     private val clock: Clock,
+    private val tax: TaxInvoicing = TaxInvoicing.Disabled,
 ) : RefundSettlementListener {
     private val actor = Actor("payments", ActorType.SYSTEM)
 
@@ -31,6 +32,7 @@ class InvoiceRefundSettlement(
             if (invoice.status != InvoiceStatus.PAID) return@inTransaction // ya anulada o nunca pagada: nada que hacer
             BillingRules.requireTransition(invoice.status, InvoiceStatus.VOID)
             if (!invoices.updateStatus(invoice.id, invoice.version, InvoiceStatus.VOID, "refunded: payment $paymentId", clock.instant())) throw ConflictException("invoice was modified concurrently")
+            tax.onRefunded(invoice.id)
             audit.record(AuditRecord(actor, "billing.invoice.void", "invoice", invoice.id.toString(), invoice.organizationId, AuditOutcome.SUCCESS, null,
                 mapOf("from" to invoice.status.name, "reason" to "refunded", "payment" to paymentId.toString())))
         }

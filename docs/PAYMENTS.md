@@ -72,6 +72,29 @@ payments: PENDING → SUCCEEDED | EXPIRED  → avisa a integraciones (instalaci�
 - **Ventana de reembolso:** `PAYMENTS_REFUND_WINDOW` (por defecto y máximo **48 h** desde el pago): es el plazo para anular la factura ante el SRI. Pasado el plazo la solicitud se rechaza (sin gastar la aprobación) y debe resolverse con anulación de factura / nota de crédito.
 - **Reembolso sin idempotencia:** Paymentez no tiene clave de idempotencia. Solo se reembolsa el **total**; antes y después del `POST /v2/transaction/refund/` se consulta `GET /v2/transaction/{id}` (`status_detail 7` = reembolsada): ya reembolsada → éxito sin repetir la llamada; resultado desconocido (5xx/timeout) → `PENDING` con el id de transacción y el conciliador lo resuelve (reembolsada → `SUCCEEDED`; sigue aprobada pasados los minutos de `reconcile-after` → `FAILED refund_not_applied` para solicitar otro). Los parciales se rechazan (`partial_refund_not_supported`).
 
+## Factura electrónica (SRI) de cada cobro
+Apagada por defecto (`BILLING_EINVOICING_ENABLED=false`). Encendida:
+1. El dueño de la organización registra sus **datos fiscales** (`PUT /api/v1/organizations/{id}/billing-profile`). Sin ellos `checkout` y `pay-card` responden 409 `billing_profile_required`.
+2. Al quedar la factura `PAID` se anota la factura electrónica en `billing.tax_document`, en la misma transacción. Un fallo de facturación nunca afecta al cobro.
+3. Un planificador (cada 30 s, una sola réplica) la envía a `einvoicing` (`POST /api/v1/invoices`) y consulta hasta que el SRI responde. **`einvoicing` envía el XML y el RIDE al correo del cliente** (necesita `RESEND_API_KEY` y `MAIL_FROM` en esa app). El comprobante de pago de Management se sigue enviando aparte.
+
+| Variable | Uso |
+|---|---|
+| `BILLING_EINVOICING_BASE_URL` | URL interna de `einvoicing` |
+| `BILLING_EINVOICING_ORGANIZATION_ID` | Organización STUVVION en Management: la emisora |
+| `BILLING_EINVOICING_EMISSION_POINT_ID` | Punto de emisión creado en `einvoicing` para esa organización |
+| `BILLING_EINVOICING_VAT_PERCENT` | IVA incluido en los precios (15) |
+
+- **Requisitos en `einvoicing`:** la organización STUVVION suscrita a la app de facturación, emisor con certificado vigente y punto de emisión activo. Management firma su propio token (emisor `stuvvion-management-service`, 2 min, `org_id` de STUVVION, sin scopes ni rol): no hay que crear una cuenta de servicio.
+- **Estados:** `PENDING` (por enviar o esperando datos fiscales), `SENT`, `AUTHORIZED`, `REJECTED`, `CANCELLED` (devuelto antes de emitir), `VOID_REQUIRED` (devuelto con la factura ya enviada), `VOIDED`.
+- **Reintentos:** la fecha y el comprador se guardan antes de enviar. Si el resultado es incierto se repite la misma solicitud con la misma `Idempotency-Key`; si `einvoicing` la rechazó sin crear nada (certificado, suscripción…) se reintenta con datos frescos. Espera de 1 min a 1 h.
+- **Datos no válidos (422):** `REJECTED`; al corregir los datos fiscales se vuelve a emitir. Si la rechazó el SRI, la reemite el equipo: `POST /api/v1/platform/billing/tax-documents/{invoiceId}/reissue` (`billing:write`).
+- **Reembolso total:** la anulación ante el SRI es manual (portal, con aceptación del receptor). Consultar `GET /api/v1/platform/billing/tax-documents?status=VOID_REQUIRED` y registrar con `POST …/{invoiceId}/voided`. Si no trae `externalId`, el envío quedó incierto: buscarla en `einvoicing`.
+- **Redondeo `[VERIFICAR con contabilidad]`:** el precio incluye el IVA y el SRI trabaja con 2 decimales, así que algunos importes (p. ej. 80,00) no equivalen a base + 15 %. Se emite el total posible más cercano sin superar lo cobrado: como máximo **1 centavo menos**.
+- **Forma de pago:** `19` (tarjeta de crédito) en cobros en línea y `20` en pagos registrados a mano.
+- **No cubierto:** cobros en otra moneda que no sea USD y la cuota de activación de integraciones (no genera factura de Management).
+- **NO VERIFICADO:** no se ha emitido ninguna factura real ni en el ambiente de pruebas del SRI desde Management. Probado con el contrato HTTP simulado.
+
 ## Conciliación automática
 `PaymentReconciliationScheduler` (cada `management.payments.reconcile-interval`, 10 min) revisa cobros `PENDING` con más de `management.payments.reconcile-after` (15 min):
 - **Stripe**: `GET /v1/checkout/sessions/{id}` → pagada ⇒ aplica el mismo evento que el webhook (idempotente); expirada ⇒ `EXPIRED`; abierta ⇒ no hace nada. También consulta reembolsos `PENDING` (`GET /v1/refunds/{id}`).

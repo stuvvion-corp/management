@@ -150,6 +150,11 @@ class SecurityConfig {
                     .hasAuthority("SCOPE_invoices:pay")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/organizations/*/invoices", "/api/v1/organizations/*/invoices/*")
                     .hasAnyAuthority("SCOPE_invoices:read", "SCOPE_invoices:read:platform")
+                // Datos fiscales y facturas electrónicas del cliente: los guarda quien puede pagar.
+                ex.pathMatchers(HttpMethod.PUT, "/api/v1/organizations/*/billing-profile").hasAuthority("SCOPE_invoices:pay")
+                ex.pathMatchers(HttpMethod.GET, "/api/v1/organizations/*/billing-profile", "/api/v1/organizations/*/tax-documents",
+                    "/api/v1/organizations/*/tax-documents/*/pdf")
+                    .hasAnyAuthority("SCOPE_invoices:read", "SCOPE_invoices:read:platform")
                 // Dashboard summary: any section scope opens the door; the controller returns only the sections the token may see.
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/metrics/summary")
                     .hasAnyAuthority("SCOPE_organizations:read", "SCOPE_subscriptions:read", "SCOPE_billing:read", "SCOPE_usage:read:platform")

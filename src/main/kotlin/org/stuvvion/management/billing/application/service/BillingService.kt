@@ -49,6 +49,7 @@ class BillingService(
     private val clock: Clock,
     private val pageSize: Int = 200,
     private val integrationCharges: IntegrationChargesApi? = null,
+    private val tax: TaxInvoicing = TaxInvoicing.Disabled,
 ) : RunBilling, ManageRates, ManageInvoices, QueryInvoices {
 
     override suspend fun run(period: String, actor: Actor, correlationId: String?, organizationId: UUID?, advance: Boolean): RunResult {
@@ -179,6 +180,7 @@ class BillingService(
             if (!invoices.updateStatus(id, expectedVersion, to, reason, clock.instant())) throw ConflictException("invoice was modified concurrently")
             audit.record(AuditRecord(actor, "billing.invoice.${to.name.lowercase()}", "invoice", id.toString(), inv.organizationId,
                 AuditOutcome.SUCCESS, correlationId, mapOf("from" to inv.status.name, "totalMinor" to inv.totalMinor.toString())))
+            if (to == InvoiceStatus.PAID) tax.onPaid(inv, TaxInvoicing.OTHER_FINANCIAL)
             invoices.find(id, null)!!
         }
 

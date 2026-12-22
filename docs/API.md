@@ -28,6 +28,11 @@ Scope requerido (los usuarios de plataforma lo obtienen por rol: S=support, B=bi
 | POST `/api/v1/platform/billing/runs` · `/invoices/{id}/issue` · `/pay` · `/void` | billing:write | B A |
 | GET `/api/v1/platform/billing/reconciliation` | billing:read | B A |
 | GET `/api/v1/organizations/{org}/invoices` · `/{invoiceId}` | invoices:read(:platform) | tenant / S B A |
+| GET `/api/v1/organizations/{org}/billing-profile` → `{required, profile}` | invoices:read(:platform) | tenant / S B A |
+| PUT `/api/v1/organizations/{org}/billing-profile` `{idType: RUC/CEDULA/PASSPORT/FOREIGN_ID, idNumber, legalName, address, email}` | invoices:pay | dueño del tenant |
+| GET `/api/v1/organizations/{org}/tax-documents` · `/{invoiceId}/pdf` | invoices:read(:platform) | tenant / S B A |
+| GET `/api/v1/platform/billing/tax-documents?status=&limit=` | billing:read | B A |
+| POST `/api/v1/platform/billing/tax-documents/{invoiceId}/reissue` · `/voided` | billing:write | B A |
 | GET `/api/v1/audit-events` | audit:read | S A |
 
 ## Cómo probar
