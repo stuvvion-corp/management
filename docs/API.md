@@ -97,6 +97,7 @@ Errores nuevos: `403` para `ForbiddenOperationException` (p. ej. el solicitante 
 | Método | Ruta | Acceso |
 |---|---|---|
 | POST | `/api/v1/oauth/token` | Público (client_credentials; 30/min por IP) |
+| POST | `/api/v1/service/organization-tokens` | `organization-tokens:issue` (cuenta de servicio) |
 | GET/POST | `/api/v1/platform/service-accounts` | `users:security` |
 | POST | `/api/v1/platform/service-accounts/{clientId}/rotate`, `/disable`, `/enable` | `users:security` |
 Detalle en `SERVICE_ACCOUNTS.md`.

@@ -3,6 +3,7 @@ package org.stuvvion.management.serviceauth.adapter.input.web.dto.request
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotEmpty
 import jakarta.validation.constraints.Size
+import java.util.UUID
 
 data class CreateServiceAccountRequest(
     @field:NotBlank @field:Size(min = 3, max = 63) val clientId: String,
@@ -12,3 +13,5 @@ data class CreateServiceAccountRequest(
 )
 
 data class RotateServiceAccountRequest(val graceSeconds: Long = 3600)
+
+data class OrganizationTokenRequest(val organizationId: UUID)

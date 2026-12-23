@@ -14,6 +14,16 @@ Respuesta `200`: `{ "access_token", "token_type":"Bearer", "expires_in":300, "sc
 Cualquier fallo de credenciales devuelve el mismo `401 {"error":"invalid_client"}`; grant distinto → `400 unsupported_grant_type`.
 Límites: 30 solicitudes/min por IP en este endpoint + bloqueo por cuenta (10 fallos → 15 min, configurable `management.serviceauth.*`).
 
+## Token de una organización
+Para que una app trabaje en segundo plano sobre los datos de un cliente en otra app (hoy: STUV COLLECT emite en Facturación la factura de cada cobro).
+```
+POST /api/v1/service/organization-tokens
+Authorization: Bearer <token de la cuenta, con scope organization-tokens:issue>
+{ "organizationId": "<uuid>" }
+```
+Devuelve un token de 120 s con `org_id`, sin scopes ni rol: la app que lo recibe lo trata como un operador, no como administrador. 404 si la organización no está activa. Cada emisión queda en auditoría.
+**Este scope vale para todas las organizaciones.** Darlo solo a la app que lo necesita y rotar su secreto si hay dudas.
+
 ## Administración (scope `users:security`, platform-admin)
 | Método | Ruta | Efecto |
 |---|---|---|
