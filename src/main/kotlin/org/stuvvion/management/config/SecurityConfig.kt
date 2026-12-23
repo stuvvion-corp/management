@@ -98,6 +98,8 @@ class SecurityConfig {
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/tenant/apps/*/launch").hasAuthority("SCOPE_tenant:launch")
                 // Token endpoint for first-party service accounts (client_credentials). Public by design; limited per client and per IP.
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/oauth/token").permitAll()
+                // Short organization token for a first-party app that works without a signed-in person.
+                ex.pathMatchers(HttpMethod.POST, "/api/v1/service/organization-tokens").hasAuthority("SCOPE_organization-tokens:issue")
                 // Administration of service accounts: platform-admin only.
                 ex.pathMatchers("/api/v1/platform/service-accounts", "/api/v1/platform/service-accounts/**").hasAuthority("SCOPE_users:security")
                 // Canje del código SSO: solo cuentas de servicio de las apps (emisor propio, serviceauth).

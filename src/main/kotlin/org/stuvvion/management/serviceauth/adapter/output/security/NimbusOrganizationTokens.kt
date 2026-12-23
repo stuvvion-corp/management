@@ -21,10 +21,12 @@ class NimbusOrganizationTokens(
 ) : OrganizationTokens {
     private val signer = RSASSASigner(keys.privateKey)
 
-    override fun issueFor(organizationId: UUID): String {
+    override val ttlSeconds = TTL_SECONDS
+
+    override fun issueFor(organizationId: UUID, subject: String?): String {
         val now = clock.instant()
         val claims = JWTClaimsSet.Builder()
-            .issuer(issuer).subject(subject).audience(audience).jwtID(UUID.randomUUID().toString())
+            .issuer(issuer).subject(subject ?: this.subject).audience(audience).jwtID(UUID.randomUUID().toString())
             .issueTime(Date.from(now)).notBeforeTime(Date.from(now)).expirationTime(Date.from(now.plusSeconds(TTL_SECONDS)))
             .claim("actor_type", "SERVICE").claim("org_id", organizationId.toString())
             .build()
