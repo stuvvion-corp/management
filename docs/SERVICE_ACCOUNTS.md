@@ -24,6 +24,9 @@ Authorization: Bearer <token de la cuenta, con scope organization-tokens:issue>
 Devuelve un token de 120 s con `org_id`, sin scopes ni rol: la app que lo recibe lo trata como un operador, no como administrador. 404 si la organización no está activa. Cada emisión queda en auditoría.
 **Este scope vale para todas las organizaciones.** Darlo solo a la app que lo necesita y rotar su secreto si hay dudas.
 
+## STUVVION Payments
+Una sola cuenta: `stuvvion-stuvpayments`, `appKey=stuvpayments`, scopes `organization-tokens:issue entitlements:read usage:write`. Lee el límite `ai.tokens.monthly` del plan de cada organización y reporta el consumo en la métrica `ai.tokens`. El precio y los límites se definen en los planes de `stuvpayments` en Manager.
+
 ## Administración (scope `users:security`, platform-admin)
 | Método | Ruta | Efecto |
 |---|---|---|
