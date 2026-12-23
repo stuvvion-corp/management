@@ -27,6 +27,7 @@ import org.stuvvion.management.payments.adapter.output.mail.EmailPaymentReceiptS
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiCheckoutGateway
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiConfig
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiHttp
+import org.stuvvion.management.payments.adapter.output.nuvei.NuveiPaymentStatusGateway
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiRefundGateway
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiWebhookParser
 import org.stuvvion.management.payments.adapter.output.persistence.R2dbcPaymentRepository
@@ -118,6 +119,7 @@ class PaymentsWiringConfig {
                 gateways += NuveiCheckoutGateway(http, cfg)
                 cardGateways += org.stuvvion.management.payments.adapter.output.nuvei.NuveiCardChargeGateway(http, cfg)
                 refundGateways += NuveiRefundGateway(http, cfg)
+                statusGateways += NuveiPaymentStatusGateway(http, cfg)
                 parsers += NuveiWebhookParser(nuveiAppCode, nuveiAppKey)
             }
         }

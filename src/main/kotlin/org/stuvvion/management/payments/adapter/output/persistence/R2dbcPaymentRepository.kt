@@ -51,6 +51,8 @@ class R2dbcPaymentRepository(private val db: DatabaseClient) : PaymentRepository
         spec = payment.authorizationCode?.let { spec.bind("acode", it) } ?: spec.bindNull("acode", String::class.java)
         spec = payment.settledAt?.let { spec.bind("sat", it.atOffset(ZoneOffset.UTC)) } ?: spec.bindNull("sat", OffsetDateTime::class.java)
         spec = payment.payerEmail?.let { spec.bind("pem", it) } ?: spec.bindNull("pem", String::class.java)
+        spec = payment.cardAttemptAt?.let { spec.bind("caat", it.atOffset(ZoneOffset.UTC)) } ?: spec.bindNull("caat", OffsetDateTime::class.java)
+        spec = payment.cardAttemptReference?.let { spec.bind("caref", it) } ?: spec.bindNull("caref", String::class.java)
         return spec.map { row, _ -> row.toPayment() }.awaitOneOrNull()
     }
 
@@ -111,15 +113,19 @@ class R2dbcPaymentRepository(private val db: DatabaseClient) : PaymentRepository
         payerEmail = get("payer_email", String::class.java),
         authorizationCode = get("authorization_code", String::class.java),
         receiptSentAt = get("receipt_sent_at", OffsetDateTime::class.java)?.toInstant(),
+        cardAttemptAt = get("card_attempt_at", OffsetDateTime::class.java)?.toInstant(),
+        cardAttemptReference = get("card_attempt_reference", String::class.java),
     )
 
     private companion object {
         const val COLUMNS = "id, provider, purpose, reference_id, organization_id, amount_minor, currency, description, status, provider_session_id, " +
-            "provider_reference, checkout_url, created_at, updated_at, settled_at, notified_at, version, payer_email, authorization_code, receipt_sent_at"
+            "provider_reference, checkout_url, created_at, updated_at, settled_at, notified_at, version, payer_email, authorization_code, receipt_sent_at, " +
+            "card_attempt_at, card_attempt_reference"
         const val SELECT = "SELECT $COLUMNS FROM payments.payment"
         const val INSERT = "INSERT INTO payments.payment (id, provider, purpose, reference_id, organization_id, amount_minor, currency, description, status, " +
             "created_at, updated_at, version, payer_email) VALUES (:id, :provider, :purpose, :ref, :org, :amount, :cur, :descr, :status, :cat, :cat, 0, :pem)"
         const val UPDATE = "UPDATE payments.payment SET status = :status, provider_session_id = :sid, provider_reference = :pref, checkout_url = :url, " +
-            "payer_email = COALESCE(payer_email, :pem), authorization_code = COALESCE(:acode, authorization_code), settled_at = :sat, updated_at = :uat, version = version + 1 WHERE id = :id AND version = :expected RETURNING $COLUMNS"
+            "payer_email = COALESCE(payer_email, :pem), authorization_code = COALESCE(:acode, authorization_code), settled_at = :sat, " +
+            "card_attempt_at = :caat, card_attempt_reference = :caref, updated_at = :uat, version = version + 1 WHERE id = :id AND version = :expected RETURNING $COLUMNS"
     }
 }

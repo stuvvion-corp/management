@@ -23,6 +23,12 @@ payments: PENDING → SUCCEEDED | EXPIRED  → avisa a integraciones (instalaci�
 - Un intento **rechazado** no cierra el cobro (el cliente puede reintentar en el mismo enlace). Cierra el cobro la **expiración** (Stripe: sesión; Nuvei: `status 5` del Link to Pay, que expira a la hora de `PAYMENTS_CHECKOUT_TTL`) y rechaza la instalación, que el tenant puede volver a solicitar.
 - Importe de activación de una integración = cuota de activación; si es 0, la primera cuota recurrente (el mes de activación no se factura de nuevo).
 
+## Pago con tarjeta: un intento a la vez
+Paymentez no tiene clave de idempotencia, así que repetir un `debit` es cobrar otra vez. Antes de llamar se guarda `card_attempt_at` (V37) y, mientras el intento no tenga resultado, otro pago con tarjeta o por enlace del mismo concepto responde 409.
+- **Se libera** si el proveedor lo rechaza, si no hubo conexión (la petición no salió) o si pide un reto 3DS, que aquí no se puede completar. En ese último caso conviene ofrecer el enlace de pago (`…/checkout`), donde el reto lo muestra Nuvei.
+- **Se mantiene** ante un timeout, un corte o un 5xx (el cobro pudo hacerse) y mientras esté en revisión. Lo resuelven el webhook o la conciliación; sin noticias se libera a las 48 h, el plazo en que Nuvei reintenta sus avisos.
+- Dos transacciones aprobadas para el mismo cobro se auditan como `payment.duplicate_success` (FAILURE): hay que devolver una.
+
 ## Configuración (variables de entorno; secretos nunca en el repositorio)
 | Variable | Uso |
 |---|---|
@@ -33,6 +39,7 @@ payments: PENDING → SUCCEEDED | EXPIRED  → avisa a integraciones (instalaci�
 | `STRIPE_API_VERSION`, `STRIPE_BASE_URL` | Opcionales (versión fija de API; base para pruebas) |
 | `NUVEI_ENABLED`, `NUVEI_APP_CODE`, `NUVEI_APP_KEY` | Nuvei Ecuador = **Paymentez**: credenciales SERVER (application code y app key) |
 | `NUVEI_LINK_TO_PAY_BASE_URL`, `NUVEI_CARDS_BASE_URL` | Hosts de Link to Pay (`noccapi-*`) y de reembolsos de tarjeta (`ccapi-*`); por defecto staging |
+| `NUVEI_JS_ENV`, `NUVEI_CLIENT_APP_CODE`, `NUVEI_CLIENT_APP_KEY` | SDK JS del navegador: `prod` en producción y credenciales CLIENT. Sin ellas no hay pago con tarjeta, solo enlace |
 | `NUVEI_VAT_PERCENT` | IVA % (15). El importe cobrado se asume con IVA incluido; se envía `vat`/`taxable_amount` a Nuvei |
 | `NUVEI_FALLBACK_EMAIL` | Correo del pagador si la solicitud no trae uno (Link to Pay lo exige) |
 
@@ -98,12 +105,13 @@ Apagada por defecto (`BILLING_EINVOICING_ENABLED=false`). Encendida:
 ## Conciliación automática
 `PaymentReconciliationScheduler` (cada `management.payments.reconcile-interval`, 10 min) revisa cobros `PENDING` con más de `management.payments.reconcile-after` (15 min):
 - **Stripe**: `GET /v1/checkout/sessions/{id}` → pagada ⇒ aplica el mismo evento que el webhook (idempotente); expirada ⇒ `EXPIRED`; abierta ⇒ no hace nada. También consulta reembolsos `PENDING` (`GET /v1/refunds/{id}`).
-- **Nuvei**: sin consulta implementada → se cuenta como `unsupported`; revisión manual con `GET /api/v1/platform/payments?status=PENDING&olderThanMinutes=15`.
+- **Nuvei, tarjeta en revisión**: `GET ccapi /v2/transaction/{id}/` con el id que devolvió el intento; aprobada ⇒ se liquida, rechazada ⇒ el cliente puede reintentar.
+- **Nuvei, Link to Pay o intento cuya respuesta se perdió**: Paymentez solo consulta por id de transacción → se cuenta como `unsupported`; revisión manual con `GET /api/v1/platform/payments?status=PENDING&olderThanMinutes=15`.
 - Si el proveedor falla, se omite y se reintenta en el siguiente ciclo. Ejecución manual: `POST /api/v1/platform/payments/reconcile` (`payments:refund`), devuelve `checked/settled/expired/unsupported/refundsUpdated`.
 - No es conciliación contra extractos bancarios/liquidaciones: eso sigue pendiente.
 
 ## Pendiente
-Conciliación contra extractos de liquidación del proveedor, reembolso automático y consulta de estado en Nuvei (API no confirmada), suscripciones recurrentes automáticas del proveedor, pruebas end-to-end en sandbox. Los reembolsos y la conciliación Stripe **no se han ejecutado contra Stripe** (sin sandbox disponible).
+Conciliación contra extractos de liquidación del proveedor, suscripciones recurrentes automáticas del proveedor, pruebas end-to-end en sandbox. Los reembolsos y la conciliación Stripe **no se han ejecutado contra Stripe** (sin sandbox disponible).
 
 
 ## Conciliación contra el extracto de liquidación (V21)

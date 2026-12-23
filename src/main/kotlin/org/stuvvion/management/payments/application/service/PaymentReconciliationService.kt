@@ -18,7 +18,7 @@ import org.stuvvion.management.shared.domain.model.ActorType
 
 /**
  * Conciliación: recupera webhooks perdidos consultando al proveedor los cobros que siguen PENDING pasado [staleAfter] y los reembolsos
- * PENDING. Aplica el resultado con la misma lógica que el webhook (idempotente). Los proveedores sin consulta automática (Nuvei) se cuentan
+ * PENDING. Aplica el resultado con la misma lógica que el webhook (idempotente). Los cobros que el proveedor no permite consultar (Link to Pay de Nuvei) se cuentan
  * como `unsupported` y se revisan a mano (GET /api/v1/platform/payments?status=PENDING&olderThanMinutes=…).
  */
 class PaymentReconciliationService(
@@ -40,12 +40,13 @@ class PaymentReconciliationService(
         var checked = 0; var settled = 0; var expired = 0; var unsupported = 0; var refundsUpdated = 0
         val before = clock.instant().minus(staleAfter)
         for (p in payments.listStalePending(before, BATCH)) {
-            val gateway = statusBy[p.provider]
+            val gateway = statusBy[p.provider]?.takeIf { it.supports(p) }
             if (gateway == null) { unsupported++; continue }
             checked++
             val status = try { gateway.fetchStatus(p) } catch (_: PaymentProviderException) { continue } // se reintenta en el siguiente ciclo
             when (status) {
-                is ProviderPaymentStatus.Paid -> { applier.apply(p.provider, ProviderEvent(p.id, WebhookOutcome.SUCCEEDED, status.reference, status.amountMinor, status.currency)); settled++ }
+                is ProviderPaymentStatus.Paid -> { applier.apply(p.provider, ProviderEvent(p.id, WebhookOutcome.SUCCEEDED, status.reference, status.amountMinor, status.currency, status.authorizationCode)); settled++ }
+                is ProviderPaymentStatus.Declined -> applier.apply(p.provider, ProviderEvent(p.id, WebhookOutcome.DECLINED, status.reference, null, null))
                 ProviderPaymentStatus.Expired -> { applier.apply(p.provider, ProviderEvent(p.id, WebhookOutcome.EXPIRED, null, null, null)); expired++ }
                 ProviderPaymentStatus.Open -> Unit
             }

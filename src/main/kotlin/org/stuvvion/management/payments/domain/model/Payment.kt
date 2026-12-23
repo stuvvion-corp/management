@@ -1,5 +1,6 @@
 package org.stuvvion.management.payments.domain.model
 
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import org.stuvvion.management.payments.api.model.PaymentPurpose
@@ -28,6 +29,10 @@ data class Payment(
     /** Código de autorización que devuelve el proveedor al aprobar (Nuvei lo exige en el comprobante). */
     val authorizationCode: String? = null,
     val receiptSentAt: Instant? = null,
+    /** Intento con tarjeta enviado al proveedor y sin resultado definitivo: mientras exista no se admite otro intento (evita el doble cobro). */
+    val cardAttemptAt: Instant? = null,
+    /** Id de la transacción de ese intento, si el proveedor llegó a informarlo. */
+    val cardAttemptReference: String? = null,
 ) {
     val isOpen: Boolean get() = status == PaymentStatus.PENDING
 
@@ -35,6 +40,20 @@ data class Payment(
         if (!isOpen) throw ConflictException("payment is not open")
         return copy(providerSessionId = sessionId, checkoutUrl = url, updatedAt = now)
     }
+
+    /** Reserva el cobro para un único intento con tarjeta. Un intento anterior sin resultado bloquea durante [hold]. */
+    fun beginCardAttempt(now: Instant, hold: Duration): Payment {
+        if (!isOpen) throw ConflictException("payment is not open")
+        if (isCardAttemptInProgress(now, hold)) throw ConflictException("a card payment for this item is still being confirmed")
+        return copy(cardAttemptAt = now, cardAttemptReference = null, updatedAt = now)
+    }
+
+    fun isCardAttemptInProgress(now: Instant, hold: Duration): Boolean = cardAttemptAt?.let { now.isBefore(it.plus(hold)) } ?: false
+
+    fun withCardAttemptReference(reference: String, now: Instant): Payment = copy(cardAttemptReference = reference, updatedAt = now)
+
+    /** El intento terminó sin cobrar: el cliente puede volver a intentarlo. */
+    fun endCardAttempt(now: Instant): Payment = copy(cardAttemptAt = null, cardAttemptReference = null, updatedAt = now)
 
     fun settle(outcome: WebhookOutcome, reference: String?, now: Instant, authorizationCode: String? = null): Payment {
         if (!isOpen) throw ConflictException("payment is already final")

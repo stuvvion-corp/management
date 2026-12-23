@@ -84,4 +84,16 @@ class PaymentsPostgresIntegrationTest {
             db.sql("UPDATE payments.payment SET amount_minor = 0 WHERE id = :id").bind("id", p.id).fetch().awaitRowsUpdated()
         }
     }
+
+    @Test fun `a card attempt is stored, claimed once and cleared`() = runTest {
+        val hold = java.time.Duration.ofHours(48)
+        val p = repo.insert(open())
+        val claimed = repo.update(p.beginCardAttempt(now, hold), 0)!!
+        assertEquals(now, repo.findById(p.id)!!.cardAttemptAt)
+        assertNull(repo.update(p.beginCardAttempt(now, hold), 0)) // dos envíos simultáneos: solo uno reserva
+        val review = repo.update(claimed.withCardAttemptReference("RB-4", now), 1)!!
+        assertEquals("RB-4", repo.findById(p.id)!!.cardAttemptReference)
+        repo.update(review.endCardAttempt(now), 2)!!
+        assertNull(repo.findById(p.id)!!.cardAttemptAt); assertNull(repo.findById(p.id)!!.cardAttemptReference)
+    }
 }

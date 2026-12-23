@@ -18,8 +18,9 @@ import org.stuvvion.management.shared.domain.exception.PaymentProviderException
 
 /**
  * Nuvei Ecuador (Paymentez) API directa: POST {cardsBaseUrl}/v2/transaction/debit/ con el token de tarjeta del SDK JS.
- * Aprobado = transaction.status "success" + status_detail 3. Rechazo = status "failure". Revisión (1) o reto 3DS (35) = pendiente:
- * el resultado final llega por el webhook (mismo `dev_reference` = id del cobro). El reto 3DS interactivo (verify) aún no está soportado.
+ * Aprobado = transaction.status "success" + status_detail 3. Rechazo = status "failure". Revisión (1) = pendiente:
+ * el resultado final llega por el webhook (mismo `dev_reference` = id del cobro). El reto 3DS interactivo (35/36, verify) aún no está soportado:
+ * no se puede completar aquí, así que el cliente debe reintentar o pagar con Link to Pay, donde Nuvei muestra el reto.
  */
 class NuveiCardChargeGateway(private val web: NuveiHttp, private val config: NuveiConfig) : CardChargeGateway {
     override val provider = PaymentProvider.NUVEI
@@ -59,9 +60,12 @@ class NuveiCardChargeGateway(private val web: NuveiHttp, private val config: Nuv
         return when {
             status == "success" && detail == 3 -> CardChargeResult(WebhookOutcome.SUCCEEDED, id, tx.str("authorization_code")?.take(64), amount, null)
             status == "failure" || status == "cancelled" -> CardChargeResult(WebhookOutcome.DECLINED, id, null, null, tx.str("message")?.take(200) ?: "declined")
-            else -> CardChargeResult(null, id, null, null, if (detail == 35) "3ds_challenge_required" else "pending")
+            else -> CardChargeResult(null, id, null, null, if (detail in CHALLENGE) "3ds_challenge_required" else "pending",
+                awaitingResult = detail !in CHALLENGE)
         }
     }
+
+    private companion object { val CHALLENGE = setOf(35, 36) }
 
     private fun JsonObject.str(k: String): String? = this[k]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }?.takeIf { it.isNotBlank() }
 }

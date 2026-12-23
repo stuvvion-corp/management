@@ -31,6 +31,7 @@ import org.stuvvion.management.payments.domain.service.PaymentRules
 import org.stuvvion.management.shared.application.port.output.TransactionRunner
 import org.stuvvion.management.shared.domain.exception.ConflictException
 import org.stuvvion.management.shared.domain.exception.InvalidInputException
+import org.stuvvion.management.shared.domain.exception.PaymentNotSentException
 import org.stuvvion.management.shared.domain.exception.PaymentProviderException
 import org.stuvvion.management.shared.domain.model.Actor
 import org.stuvvion.management.shared.domain.model.ActorType
@@ -67,12 +68,14 @@ class PaymentService(
         val provider = resolve(request.provider)
         val gateway = gatewayByProvider[provider] ?: throw InvalidInputException("payment provider is not enabled")
 
-        payments.findOpen(request.purpose, request.referenceId)?.let { return reuse(it, request, provider) }
-
         val now = now()
+        val existing = payments.findOpen(request.purpose, request.referenceId)
+        if (existing != null && !canAddCheckout(existing, request, provider, now)) return reuse(existing, request, provider)
+
         val opened = Payment.open(Uuid7.next(now), provider, request.purpose, request.referenceId, request.organizationId,
             request.amountMinor, request.currency, request.description.trim(), now, request.payerEmail?.trim()?.takeIf { it.isNotEmpty() })
-        val saved = try { payments.insert(opened) } catch (e: ConflictException) {
+        // Un cobro abierto por un intento con tarjeta que ya terminó sin cobrar no tiene enlace: se le crea ahora.
+        val saved = existing ?: try { payments.insert(opened) } catch (e: ConflictException) {
             // Carrera: otra solicitud abrió el cobro entre la consulta y la inserción.
             return reuse(payments.findOpen(request.purpose, request.referenceId) ?: throw e, request, provider)
         }
@@ -101,7 +104,7 @@ class PaymentService(
         val provider = resolve(request.provider)
         val gateway = cardByProvider[provider] ?: throw InvalidInputException("card payments are not enabled")
         val now = now()
-        val payment = payments.findOpen(request.purpose, request.referenceId)?.also {
+        val opened = payments.findOpen(request.purpose, request.referenceId)?.also {
             if (it.provider != provider || it.amountMinor != request.amountMinor || it.currency != request.currency || it.organizationId != request.organizationId) {
                 throw ConflictException("a payment is already open for this item")
             }
@@ -114,24 +117,49 @@ class PaymentService(
         } catch (e: ConflictException) {
             payments.findOpen(request.purpose, request.referenceId) ?: throw e
         }
-        val charged = gateway.charge(payment, request.cardToken, request.userId, request.payerEmail.trim())
+        // La reserva se guarda ANTES de llamar: el proveedor no tiene clave de idempotencia y un segundo envío sería un segundo cobro.
+        val payment = payments.update(opened.beginCardAttempt(now, CARD_ATTEMPT_HOLD), opened.version) ?: throw ConflictException("payment was modified concurrently")
+        val charged = try {
+            gateway.charge(payment, request.cardToken, request.userId, request.payerEmail.trim())
+        } catch (e: PaymentNotSentException) {
+            payments.update(payment.endCardAttempt(now()), payment.version)
+            throw e
+        } catch (e: PaymentProviderException) {
+            // Resultado desconocido: la reserva se mantiene hasta que llegue el webhook.
+            record(systemActor(provider), "payment.card_charge", payment, AuditOutcome.FAILURE, mapOf("result" to "UNKNOWN"))
+            throw e
+        }
         record(systemActor(provider), "payment.card_charge", payment, AuditOutcome.SUCCESS, mapOf("result" to (charged.outcome?.name ?: "PENDING")))
         val status = when (charged.outcome) {
             WebhookOutcome.SUCCEEDED -> {
                 apply(provider, ProviderEvent(payment.id, WebhookOutcome.SUCCEEDED, charged.providerReference, charged.amountMinor, null, charged.authorizationCode))
                 "SUCCEEDED"
             }
-            WebhookOutcome.DECLINED, WebhookOutcome.EXPIRED -> "DECLINED"
-            null -> "PENDING"
+            WebhookOutcome.DECLINED, WebhookOutcome.EXPIRED -> {
+                payments.update(payment.endCardAttempt(now()), payment.version)
+                "DECLINED"
+            }
+            null -> {
+                // Si el webhook se adelantó, la versión ya cambió y no hay nada que guardar.
+                val next = if (charged.awaitingResult) charged.providerReference?.let { payment.withCardAttemptReference(it, now()) } else payment.endCardAttempt(now())
+                if (next != null) payments.update(next, payment.version)
+                "PENDING"
+            }
         }
         return org.stuvvion.management.payments.api.model.CardPaymentResult(payment.id, provider.name, status, charged.message)
     }
 
-    private fun reuse(existing: Payment, request: CheckoutRequest, provider: PaymentProvider): CheckoutSession {
-        val sameTerms = existing.provider == provider && existing.amountMinor == request.amountMinor && existing.currency == request.currency &&
+    /** Mismo cobro, todavía sin enlace y sin un intento con tarjeta por resolver. */
+    private fun canAddCheckout(existing: Payment, request: CheckoutRequest, provider: PaymentProvider, now: java.time.Instant): Boolean =
+        existing.checkoutUrl == null && !existing.isCardAttemptInProgress(now, CARD_ATTEMPT_HOLD) && sameTerms(existing, request, provider)
+
+    private fun sameTerms(existing: Payment, request: CheckoutRequest, provider: PaymentProvider): Boolean =
+        existing.provider == provider && existing.amountMinor == request.amountMinor && existing.currency == request.currency &&
             existing.organizationId == request.organizationId
+
+    private fun reuse(existing: Payment, request: CheckoutRequest, provider: PaymentProvider): CheckoutSession {
         val url = existing.checkoutUrl
-        if (!sameTerms || url == null) throw ConflictException("a checkout is already open for this item")
+        if (!sameTerms(existing, request, provider) || url == null) throw ConflictException("a checkout is already open for this item")
         return CheckoutSession(existing.id, existing.provider.name, url)
     }
 
@@ -160,12 +188,24 @@ class PaymentService(
                     if (event.outcome == WebhookOutcome.SUCCEEDED && payment.status != PaymentStatus.SUCCEEDED) {
                         record(actor, "payment.late_success", payment, AuditOutcome.FAILURE, mapOf("status" to payment.status.name))
                     }
+                    // Dos transacciones aprobadas para el mismo cobro: hay que devolver una.
+                    if (event.outcome == WebhookOutcome.SUCCEEDED && payment.status == PaymentStatus.SUCCEEDED && event.providerReference != null &&
+                        payment.providerReference != null && event.providerReference != payment.providerReference) {
+                        record(actor, "payment.duplicate_success", payment, AuditOutcome.FAILURE, mapOf("reference" to event.providerReference))
+                    }
                     payment
                 }
                 event.outcome == WebhookOutcome.DECLINED -> {
                     record(actor, "payment.attempt_declined", payment, AuditOutcome.SUCCESS, emptyMap())
+                    // Con enlace y tarjeta a la vez, un rechazo sin referencia conocida podría ser del enlace: no libera la reserva.
+                    val ofCardAttempt = payment.cardAttemptAt != null &&
+                        if (payment.cardAttemptReference != null) payment.cardAttemptReference == event.providerReference else payment.checkoutUrl == null
+                    if (ofCardAttempt && payments.update(payment.endCardAttempt(now()), payment.version) == null) throw ConflictException("payment was modified concurrently")
                     null
                 }
+                event.outcome == WebhookOutcome.EXPIRED && payment.isCardAttemptInProgress(now(), CARD_ATTEMPT_HOLD) ->
+                    // Cerrarlo ahora dejaría abrir otro cobro mientras el de la tarjeta aún puede aprobarse. El proveedor reintenta el aviso.
+                    throw ConflictException("a card payment for this item is still being confirmed")
                 event.outcome == WebhookOutcome.SUCCEEDED && !matches(payment, event) -> {
                     record(actor, "payment.amount_mismatch", payment, AuditOutcome.FAILURE,
                         mapOf("expectedMinor" to payment.amountMinor.toString(), "receivedMinor" to (event.amountMinor?.toString() ?: "?")))
@@ -217,5 +257,8 @@ class PaymentService(
     private suspend fun record(actor: Actor, action: String, p: Payment, outcome: AuditOutcome, meta: Map<String, String>) =
         audit.record(AuditRecord(actor, action, "payment", p.id.toString(), p.organizationId, outcome, null, meta + ("provider" to p.provider.name)))
 
-    private companion object { const val RETRY_AFTER_SECONDS = 60L; const val RETRY_BATCH = 50; val log: org.slf4j.Logger = org.slf4j.LoggerFactory.getLogger(PaymentService::class.java) }
+    private companion object { const val RETRY_AFTER_SECONDS = 60L; const val RETRY_BATCH = 50
+        /** Nuvei reintenta sus avisos durante 48 h: hasta entonces un intento sin resultado aún puede aparecer como aprobado. */
+        val CARD_ATTEMPT_HOLD: Duration = Duration.ofHours(48)
+        val log: org.slf4j.Logger = org.slf4j.LoggerFactory.getLogger(PaymentService::class.java) }
 }

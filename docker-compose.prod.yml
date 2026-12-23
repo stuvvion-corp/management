@@ -87,6 +87,10 @@ services:
       NUVEI_APP_KEY: ${NUVEI_APP_KEY:-}
       NUVEI_LINK_TO_PAY_BASE_URL: ${NUVEI_LINK_TO_PAY_BASE_URL:-https://noccapi-stg.paymentez.com}
       NUVEI_CARDS_BASE_URL: ${NUVEI_CARDS_BASE_URL:-https://ccapi-stg.paymentez.com}
+      # Browser SDK (card tokenization): CLIENT credentials, public by design. Set NUVEI_JS_ENV=prod in production.
+      NUVEI_JS_ENV: ${NUVEI_JS_ENV:-stg}
+      NUVEI_CLIENT_APP_CODE: ${NUVEI_CLIENT_APP_CODE:-}
+      NUVEI_CLIENT_APP_KEY: ${NUVEI_CLIENT_APP_KEY:-}
       NUVEI_VAT_PERCENT: ${NUVEI_VAT_PERCENT:-15}
       NUVEI_FALLBACK_EMAIL: ${NUVEI_FALLBACK_EMAIL:-}
       # Plazo máximo para reembolsar (tope 48 h: ventana de anulación de la factura ante el SRI)

@@ -8,6 +8,9 @@ import org.stuvvion.management.payments.domain.model.ProviderPaymentStatus
 interface PaymentStatusGateway {
     val provider: PaymentProvider
 
+    /** false = no hay con qué consultar este cobro (revisión manual). */
+    fun supports(payment: Payment): Boolean = true
+
     /** @throws org.stuvvion.management.shared.domain.exception.PaymentProviderException si el proveedor no responde. */
     suspend fun fetchStatus(payment: Payment): ProviderPaymentStatus
 }
