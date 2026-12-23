@@ -31,6 +31,7 @@ import reactor.core.publisher.Mono
 import org.stuvvion.management.adminauth.application.port.output.AdminSessionRepository
 import org.stuvvion.management.tenantauth.adapter.output.security.TenantJwtDecoder
 import org.stuvvion.management.tenantauth.application.port.output.TenantSessionRepository
+import org.stuvvion.management.shared.adapter.input.web.REQUEST_ID_HEADER
 import org.stuvvion.management.shared.adapter.input.web.TokenClaims
 import org.stuvvion.management.shared.domain.service.PlatformRoleScopes
 
@@ -158,6 +159,7 @@ class SecurityConfig {
                 // Dashboard summary: any section scope opens the door; the controller returns only the sections the token may see.
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/metrics/summary")
                     .hasAnyAuthority("SCOPE_organizations:read", "SCOPE_subscriptions:read", "SCOPE_billing:read", "SCOPE_usage:read:platform")
+                ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/observability/**").hasAuthority("SCOPE_platform:operate")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/billing/**")
                     .hasAuthority("SCOPE_billing:read")
                 ex.pathMatchers("/api/v1/platform/billing/**")
@@ -262,6 +264,7 @@ class SecurityConfig {
             allowedOrigins = origins.filter { it.isNotBlank() }
             allowedMethods = listOf("GET", "POST", "PUT", "PATCH", "OPTIONS")
             allowedHeaders = listOf("Authorization", "Content-Type", "X-Correlation-Id")
+            exposedHeaders = listOf(REQUEST_ID_HEADER)
             allowCredentials = origins.none { it.trim() == "*" } // the shared-session cookie travels cross-origin; never together with a wildcard
             maxAge = 600
         }

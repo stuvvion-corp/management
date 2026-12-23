@@ -103,3 +103,9 @@ Detalle en `SERVICE_ACCOUNTS.md`.
 
 ### GET /api/v1/platform/metrics/summary?period=YYYY-MM
 Aggregates for the admin dashboard. Response: `{period, generatedAt, organizations?, subscriptions?, invoices?, payments?, usage?}`. `organizations`/`subscriptions`: `[{key,count}]` by status. `invoices`/`payments`: `[{status,currency,count,totalMinor}]` (payments by `created_at` in the period). `usage`: `[{appKey,metric,quantity,eventCount}]`. Sections are omitted when the token lacks the scope (see ADR-007). 422 on a malformed `period`.
+
+### GET /api/v1/platform/observability/overview?period=24h|7d|30d
+Requires `platform:operate`. What needs a person now (`attention`, any date), payments and e-invoices in the period, and API usage: errors, p50/p95, series, top routes and callers. "Delayed" means still unprocessed after one hour.
+
+### GET /api/v1/platform/observability/requests?period=&status=&before=&limit=
+Request log, newest first; `status` is a code or a class such as `5xx`, and `nextBefore` is the cursor. Metadata only: route pattern, never the path, body, IP or person. Public routes are logged only when they fail with 5xx. Every response carries `X-Request-Id`. Retention: `OBSERVABILITY_RETENTION` (ISO-8601, default `P60D`).
