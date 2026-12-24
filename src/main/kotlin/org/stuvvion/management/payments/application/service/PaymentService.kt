@@ -63,8 +63,8 @@ class PaymentService(
     private fun systemActor(provider: PaymentProvider) = Actor("payments:" + provider.name.lowercase(), ActorType.SYSTEM)
 
     // ---- iniciar cobro ----
-    override suspend fun hasSettledPayment(purpose: org.stuvvion.management.payments.api.model.PaymentPurpose, referenceId: java.util.UUID) =
-        payments.hasSucceeded(purpose, referenceId)
+    override suspend fun hasRefundablePayment(purpose: org.stuvvion.management.payments.api.model.PaymentPurpose, referenceId: java.util.UUID, refundableSince: java.time.Instant) =
+        payments.hasRefundable(purpose, referenceId, refundableSince)
 
     override suspend fun startCheckout(request: CheckoutRequest): CheckoutSession {
         PaymentRules.requireValid(request)

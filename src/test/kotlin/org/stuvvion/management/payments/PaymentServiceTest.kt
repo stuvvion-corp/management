@@ -48,7 +48,7 @@ class PaymentServiceTest {
             rows[payment.id] = payment; return payment
         }
         override suspend fun findById(id: UUID) = rows[id]
-        override suspend fun hasSucceeded(purpose: org.stuvvion.management.payments.api.model.PaymentPurpose, referenceId: java.util.UUID) = false
+        override suspend fun hasRefundable(purpose: org.stuvvion.management.payments.api.model.PaymentPurpose, referenceId: java.util.UUID, since: java.time.Instant) = false
         override suspend fun findOpen(purpose: PaymentPurpose, referenceId: UUID) = rows.values.firstOrNull { it.purpose == purpose && it.referenceId == referenceId && it.isOpen }
         override suspend fun update(payment: Payment, expectedVersion: Long): Payment? {
             if (rows[payment.id]?.version != expectedVersion) return null
