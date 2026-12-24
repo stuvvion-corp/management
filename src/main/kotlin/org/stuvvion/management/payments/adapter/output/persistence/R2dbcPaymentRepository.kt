@@ -1,5 +1,6 @@
 package org.stuvvion.management.payments.adapter.output.persistence
 
+import kotlinx.coroutines.reactor.awaitSingle
 import io.r2dbc.spi.Readable
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -37,6 +38,11 @@ class R2dbcPaymentRepository(private val db: DatabaseClient) : PaymentRepository
     }
 
     override suspend fun findById(id: UUID): Payment? = db.sql("$SELECT WHERE id = :id").bind("id", id).map { row, _ -> row.toPayment() }.awaitOneOrNull()
+
+    override suspend fun hasSucceeded(purpose: PaymentPurpose, referenceId: UUID): Boolean =
+        db.sql("SELECT EXISTS (SELECT 1 FROM payments.payment WHERE purpose = :p AND reference_id = :r AND status = 'SUCCEEDED') AS found")
+            .bind("p", purpose.name).bind("r", referenceId)
+            .map { row, _ -> row.get("found", java.lang.Boolean::class.java)!!.booleanValue() }.one().awaitSingle()
 
     override suspend fun findOpen(purpose: PaymentPurpose, referenceId: UUID): Payment? =
         db.sql("$SELECT WHERE purpose = :purpose AND reference_id = :ref AND status = 'PENDING'")

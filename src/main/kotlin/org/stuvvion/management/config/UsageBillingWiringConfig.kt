@@ -61,10 +61,11 @@ class UsageBillingWiringConfig {
     fun billingService(
         db: DatabaseClient, gateway: PaymentGatewayPort, subscriptions: BillableSubscriptionsApi, pricing: PlanPricingApi,
         usage: UsageService, audit: AuditRecorder, tx: TransactionRunner, clock: Clock,
-        integrationCharges: IntegrationChargesApi, tax: TaxInvoicing,
+        integrationCharges: IntegrationChargesApi, tax: TaxInvoicing, payments: org.stuvvion.management.payments.api.PaymentsApi,
     ): BillingService {
         val repo = R2dbcBillingRepository(db)
-        return BillingService(repo, repo, gateway, subscriptions, pricing, usage, audit, tx, clock, integrationCharges = integrationCharges, tax = tax)
+        return BillingService(repo, repo, gateway, subscriptions, pricing, usage, audit, tx, clock, integrationCharges = integrationCharges, tax = tax,
+            settled = { payments.hasSettledPayment(org.stuvvion.management.payments.api.model.PaymentPurpose.INVOICE, it) })
     }
 
     @Bean

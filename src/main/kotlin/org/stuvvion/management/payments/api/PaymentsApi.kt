@@ -7,6 +7,9 @@ import org.stuvvion.management.payments.api.model.CheckoutSession
 
 /** Contrato para que otros contextos inicien un cobro en línea (Stripe/Nuvei) sin conocer al proveedor. */
 interface PaymentsApi {
+    /** ¿Hay un cobro aprobado por una pasarela para esta referencia? */
+    suspend fun hasSettledPayment(purpose: org.stuvvion.management.payments.api.model.PaymentPurpose, referenceId: java.util.UUID): Boolean
+
     /** Idempotente por (purpose, referenceId): si ya hay un cobro abierto igual, devuelve el mismo enlace. */
     suspend fun startCheckout(request: CheckoutRequest): CheckoutSession
 

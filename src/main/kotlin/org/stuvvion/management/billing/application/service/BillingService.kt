@@ -14,6 +14,7 @@ import org.stuvvion.management.billing.application.port.input.QueryInvoices
 import org.stuvvion.management.billing.application.port.input.RunBilling
 import org.stuvvion.management.billing.application.port.output.InvoiceRepository
 import org.stuvvion.management.billing.application.port.output.PaymentGatewayPort
+import org.stuvvion.management.billing.application.port.output.SettledPayments
 import org.stuvvion.management.billing.application.port.output.RateRepository
 import org.stuvvion.management.billing.application.result.InvoicePage
 import org.stuvvion.management.billing.application.result.InvoiceReconciliationPage
@@ -50,6 +51,8 @@ class BillingService(
     private val pageSize: Int = 200,
     private val integrationCharges: IntegrationChargesApi? = null,
     private val tax: TaxInvoicing = TaxInvoicing.Disabled,
+    /** Por defecto se asume cobrada por pasarela: ante la duda no se anula a mano. */
+    private val settled: SettledPayments = SettledPayments { true },
 ) : RunBilling, ManageRates, ManageInvoices, QueryInvoices {
 
     override suspend fun run(period: String, actor: Actor, correlationId: String?, organizationId: UUID?, advance: Boolean): RunResult {
@@ -169,7 +172,8 @@ class BillingService(
 
     override suspend fun void(id: UUID, expectedVersion: Long, reason: String, actor: Actor, correlationId: String?): Invoice {
         if (reason.isBlank() || reason.length > 500) throw InvalidInputException("reason is required (max 500)")
-        if (invoices.find(id, null)?.status == InvoiceStatus.PAID) throw ConflictException("a paid invoice is voided by refunding its payment")
+        // Cobrada por pasarela: se anula reembolsando (InvoiceRefundSettlement). Marcada pagada a mano: se puede anular aquí.
+        if (invoices.find(id, null)?.status == InvoiceStatus.PAID && settled.existsFor(id)) throw ConflictException("a paid invoice is voided by refunding its payment")
         return transition(id, expectedVersion, InvoiceStatus.VOID, reason, actor, correlationId)
     }
 
@@ -180,6 +184,7 @@ class BillingService(
             if (!invoices.updateStatus(id, expectedVersion, to, reason, clock.instant())) throw ConflictException("invoice was modified concurrently")
             audit.record(AuditRecord(actor, "billing.invoice.${to.name.lowercase()}", "invoice", id.toString(), inv.organizationId,
                 AuditOutcome.SUCCESS, correlationId, mapOf("from" to inv.status.name, "totalMinor" to inv.totalMinor.toString())))
+            if (to == InvoiceStatus.VOID && inv.status == InvoiceStatus.PAID) tax.onRefunded(id)
             if (to == InvoiceStatus.PAID) tax.onPaid(inv, TaxInvoicing.OTHER_FINANCIAL)
             invoices.find(id, null)!!
         }

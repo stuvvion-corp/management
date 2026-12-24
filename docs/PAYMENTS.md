@@ -120,3 +120,10 @@ Conciliación contra extractos de liquidación del proveedor, suscripciones recu
 - La referencia debe ser la que guardamos en `providerReference`: Stripe = `payment_intent`; Nuvei = `transactionid`/`ppp_transactionid`. Al exportar el extracto de Stripe (balance transactions) hay que mapear su `source`/PaymentIntent a esa referencia **[VERIFICAR con un extracto real]**.
 - Importación manual por un operador (JSON). La descarga automática desde Stripe/Nuvei no está implementada.
 - Reembolsos y comisiones no se concilian aquí (solo líneas de cobro con importe positivo).
+
+## Corregir un cobro y volver a generarlo
+
+- **Cobro por pasarela:** se anula reembolsando el total (ventana de 48 h). La factura pasa a `VOID`, su factura electrónica queda cancelada o `VOID_REQUIRED` (anular en el portal del SRI) y el período queda libre.
+- **Factura marcada pagada a mano:** se anula con `POST /api/v1/platform/billing/invoices/{id}/void`, con los mismos efectos.
+- **Pagada sin factura electrónica** (la función estaba apagada): `POST /api/v1/platform/billing/tax-documents/{invoiceId}/emit` (requiere `BILLING_EINVOICING_ENABLED=true` y datos fiscales del cliente).
+- El período en curso se vuelve a generar con la factura anticipada (`advance=true` y organización).

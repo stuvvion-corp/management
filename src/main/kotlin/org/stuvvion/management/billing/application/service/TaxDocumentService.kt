@@ -22,6 +22,7 @@ import org.stuvvion.management.billing.application.result.EmissionUnavailable
 import org.stuvvion.management.billing.application.result.IssuedInvoice
 import org.stuvvion.management.billing.domain.model.BillingCaller
 import org.stuvvion.management.billing.domain.model.Invoice
+import org.stuvvion.management.billing.domain.model.InvoiceStatus
 import org.stuvvion.management.billing.domain.model.TaxBreakdown
 import org.stuvvion.management.billing.domain.model.TaxDocument
 import org.stuvvion.management.billing.domain.model.TaxDocumentStatus
@@ -163,6 +164,20 @@ class TaxDocumentService(
     }
 
     override suspend fun listByStatus(status: TaxDocumentStatus?, limit: Int) = documents.listByStatus(status, limit.coerceIn(1, MAX_LIST))
+
+    /** Factura electrónica de un cobro ya pagado que no la tiene (p. ej. se pagó con la función apagada). La envía el planificador. */
+    override suspend fun emit(invoiceId: UUID, actor: Actor, correlationId: String?): TaxDocument = tx.inTransaction {
+        if (!enabled) throw ConflictException("einvoicing_disabled")
+        val invoice = invoices.find(invoiceId, null) ?: throw NotFoundException("invoice")
+        if (invoice.status != InvoiceStatus.PAID) throw ConflictException("only a paid invoice gets an electronic invoice")
+        if (invoice.currency != "USD" || invoice.totalMinor <= 0) throw ConflictException("the SRI only accepts invoices in US dollars with a positive total")
+        if (documents.find(invoiceId) != null) throw ConflictException("the invoice already has an electronic invoice")
+        requireProfile(invoice.organizationId)
+        documents.insertIfAbsent(TaxDocument.pending(invoice, TaxInvoicing.OTHER_FINANCIAL, clock.instant()))
+        val saved = documents.find(invoiceId) ?: throw ConflictException("tax document was modified concurrently")
+        record(saved, actor, correlationId)
+        saved
+    }
 
     override suspend fun reissue(invoiceId: UUID, actor: Actor, correlationId: String?) =
         change(invoiceId, TaxDocumentStatus.REJECTED, actor, correlationId) { it.reopened(clock.instant()) }
