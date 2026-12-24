@@ -11,7 +11,7 @@ object BillingRules {
     private val TRANSITIONS = mapOf(
         InvoiceStatus.DRAFT to setOf(InvoiceStatus.ISSUED, InvoiceStatus.VOID),
         InvoiceStatus.ISSUED to setOf(InvoiceStatus.PAID, InvoiceStatus.VOID),
-        InvoiceStatus.PAID to setOf(InvoiceStatus.VOID), // solo por reembolso total (InvoiceRefundSettlement); la API manual no anula facturas pagadas
+        InvoiceStatus.PAID to setOf(InvoiceStatus.VOID), // por reembolso total (InvoiceRefundSettlement) o a mano si ya no queda cobro reembolsable
         InvoiceStatus.VOID to emptySet(),
     )
     private val METRIC = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$")

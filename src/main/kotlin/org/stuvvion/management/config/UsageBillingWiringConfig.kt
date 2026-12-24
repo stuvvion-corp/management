@@ -62,10 +62,14 @@ class UsageBillingWiringConfig {
         db: DatabaseClient, gateway: PaymentGatewayPort, subscriptions: BillableSubscriptionsApi, pricing: PlanPricingApi,
         usage: UsageService, audit: AuditRecorder, tx: TransactionRunner, clock: Clock,
         integrationCharges: IntegrationChargesApi, tax: TaxInvoicing, payments: org.stuvvion.management.payments.api.PaymentsApi,
+        @org.springframework.beans.factory.annotation.Value("\${management.payments.refund-window:PT48H}") refundWindow: java.time.Duration,
     ): BillingService {
         val repo = R2dbcBillingRepository(db)
         return BillingService(repo, repo, gateway, subscriptions, pricing, usage, audit, tx, clock, integrationCharges = integrationCharges, tax = tax,
-            settled = { payments.hasSettledPayment(org.stuvvion.management.payments.api.model.PaymentPurpose.INVOICE, it) })
+            settled = {
+                payments.hasRefundablePayment(org.stuvvion.management.payments.api.model.PaymentPurpose.INVOICE, it,
+                    clock.instant().minus(refundWindow.coerceIn(java.time.Duration.ofHours(1), java.time.Duration.ofHours(48))))
+            })
     }
 
     @Bean

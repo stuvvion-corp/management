@@ -39,9 +39,21 @@ class R2dbcPaymentRepository(private val db: DatabaseClient) : PaymentRepository
 
     override suspend fun findById(id: UUID): Payment? = db.sql("$SELECT WHERE id = :id").bind("id", id).map { row, _ -> row.toPayment() }.awaitOneOrNull()
 
-    override suspend fun hasSucceeded(purpose: PaymentPurpose, referenceId: UUID): Boolean =
-        db.sql("SELECT EXISTS (SELECT 1 FROM payments.payment WHERE purpose = :p AND reference_id = :r AND status = 'SUCCEEDED') AS found")
-            .bind("p", purpose.name).bind("r", referenceId)
+    override suspend fun hasRefundable(purpose: PaymentPurpose, referenceId: UUID, since: Instant): Boolean =
+        db.sql(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM payments.payment p
+                WHERE p.purpose = :p AND p.reference_id = :r AND p.status = 'SUCCEEDED'
+                  AND (
+                    EXISTS (SELECT 1 FROM payments.refund f WHERE f.payment_id = p.id AND f.status IN ('PENDING', 'MANUAL_REQUIRED'))
+                    OR ((p.settled_at IS NULL OR p.settled_at >= :since)
+                        AND (SELECT COALESCE(SUM(f.amount_minor), 0) FROM payments.refund f WHERE f.payment_id = p.id AND f.status = 'SUCCEEDED') < p.amount_minor)
+                  )
+            ) AS found
+            """,
+        )
+            .bind("p", purpose.name).bind("r", referenceId).bind("since", since)
             .map { row, _ -> row.get("found", java.lang.Boolean::class.java)!!.booleanValue() }.one().awaitSingle()
 
     override suspend fun findOpen(purpose: PaymentPurpose, referenceId: UUID): Payment? =

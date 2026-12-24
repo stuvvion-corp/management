@@ -46,7 +46,7 @@ class CardAttemptTest {
         var row: Payment? = null
         override suspend fun insert(payment: Payment): Payment { if (row?.isOpen == true) throw ConflictException("open"); row = payment; return payment }
         override suspend fun findById(id: UUID) = row?.takeIf { it.id == id }
-        override suspend fun hasSucceeded(purpose: org.stuvvion.management.payments.api.model.PaymentPurpose, referenceId: java.util.UUID) = false
+        override suspend fun hasRefundable(purpose: org.stuvvion.management.payments.api.model.PaymentPurpose, referenceId: java.util.UUID, since: java.time.Instant) = false
         override suspend fun findOpen(purpose: PaymentPurpose, referenceId: UUID) = row?.takeIf { it.isOpen }
         override suspend fun update(payment: Payment, expectedVersion: Long): Payment? =
             if (row?.version != expectedVersion) null else payment.copy(version = expectedVersion + 1).also { row = it }

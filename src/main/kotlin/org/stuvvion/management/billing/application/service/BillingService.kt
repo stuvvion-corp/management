@@ -51,7 +51,7 @@ class BillingService(
     private val pageSize: Int = 200,
     private val integrationCharges: IntegrationChargesApi? = null,
     private val tax: TaxInvoicing = TaxInvoicing.Disabled,
-    /** Por defecto se asume cobrada por pasarela: ante la duda no se anula a mano. */
+    /** Por defecto se asume reembolsable por pasarela: ante la duda no se anula a mano. */
     private val settled: SettledPayments = SettledPayments { true },
 ) : RunBilling, ManageRates, ManageInvoices, QueryInvoices {
 
@@ -172,7 +172,8 @@ class BillingService(
 
     override suspend fun void(id: UUID, expectedVersion: Long, reason: String, actor: Actor, correlationId: String?): Invoice {
         if (reason.isBlank() || reason.length > 500) throw InvalidInputException("reason is required (max 500)")
-        // Cobrada por pasarela: se anula reembolsando (InvoiceRefundSettlement). Marcada pagada a mano: se puede anular aquí.
+        // Cobro por pasarela aún reembolsable: se anula reembolsando (InvoiceRefundSettlement). Marcada pagada a mano, ya reembolsada
+        // o fuera del plazo de reembolso: se anula aquí (la anulación no devuelve dinero).
         if (invoices.find(id, null)?.status == InvoiceStatus.PAID && settled.existsFor(id)) throw ConflictException("a paid invoice is voided by refunding its payment")
         return transition(id, expectedVersion, InvoiceStatus.VOID, reason, actor, correlationId)
     }

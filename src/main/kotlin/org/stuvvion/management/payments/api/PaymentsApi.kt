@@ -7,8 +7,11 @@ import org.stuvvion.management.payments.api.model.CheckoutSession
 
 /** Contrato para que otros contextos inicien un cobro en línea (Stripe/Nuvei) sin conocer al proveedor. */
 interface PaymentsApi {
-    /** ¿Hay un cobro aprobado por una pasarela para esta referencia? */
-    suspend fun hasSettledPayment(purpose: org.stuvvion.management.payments.api.model.PaymentPurpose, referenceId: java.util.UUID): Boolean
+    /**
+     * ¿Hay un cobro que todavía se puede devolver por la pasarela? Aprobado desde [refundableSince] y sin reembolso total, o con un
+     * reembolso en curso. Un cobro ya devuelto por completo, o fuera del plazo de reembolso, no cuenta.
+     */
+    suspend fun hasRefundablePayment(purpose: org.stuvvion.management.payments.api.model.PaymentPurpose, referenceId: java.util.UUID, refundableSince: java.time.Instant): Boolean
 
     /** Idempotente por (purpose, referenceId): si ya hay un cobro abierto igual, devuelve el mismo enlace. */
     suspend fun startCheckout(request: CheckoutRequest): CheckoutSession

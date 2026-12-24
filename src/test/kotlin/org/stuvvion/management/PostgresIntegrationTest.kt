@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.runTest
 import org.flywaydb.core.Flyway
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
@@ -110,6 +111,34 @@ class PostgresIntegrationTest {
 
         val page = repo.list(ListOrganizationsQuery(OrganizationStatus.SUSPENDED, cursor = null, limit = 10))
         assertEquals(listOf(suspended.id), page.map { it.id })
+    }
+
+    @Test
+    fun `solo un cobro que aun se puede devolver impide anular la factura a mano`() = runTest {
+        val payments = org.stuvvion.management.payments.adapter.output.persistence.R2dbcPaymentRepository(db)
+        val invoice = UUID.randomUUID()
+        val payment = UUID.randomUUID()
+        val invoiceType = org.stuvvion.management.payments.api.model.PaymentPurpose.INVOICE
+        db.sql(
+            """
+            INSERT INTO payments.payment (id, provider, purpose, reference_id, organization_id, amount_minor, currency, description, status, created_at, updated_at, settled_at)
+            VALUES (:id, 'NUVEI', 'INVOICE', :ref, :org, 1500, 'USD', 'test', 'SUCCEEDED', :at, :at, :at)
+            """,
+        ).bind("id", payment).bind("ref", invoice).bind("org", UUID.randomUUID()).bind("at", BASE).fetch().awaitRowsUpdated()
+
+        assertTrue(payments.hasRefundable(invoiceType, invoice, BASE.minusSeconds(60)))
+        assertFalse(payments.hasRefundable(invoiceType, invoice, BASE.plusSeconds(60))) // plazo vencido
+
+        db.sql(
+            """
+            INSERT INTO payments.refund (id, payment_id, organization_id, amount_minor, currency, reason, status, request_key, requested_by, created_at, updated_at)
+            VALUES (:id, :payment, :org, 1500, 'USD', 'test', 'PENDING', 'k1', 'admin', :at, :at)
+            """,
+        ).bind("id", UUID.randomUUID()).bind("payment", payment).bind("org", UUID.randomUUID()).bind("at", BASE).fetch().awaitRowsUpdated()
+        assertTrue(payments.hasRefundable(invoiceType, invoice, BASE.plusSeconds(60))) // reembolso en curso
+
+        db.sql("UPDATE payments.refund SET status = 'SUCCEEDED'").fetch().awaitRowsUpdated()
+        assertFalse(payments.hasRefundable(invoiceType, invoice, BASE.minusSeconds(60))) // ya devuelto
     }
 
     @Test
