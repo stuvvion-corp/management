@@ -7,5 +7,3 @@
 **Authorization.** Any of `organizations:read`, `subscriptions:read`, `billing:read`, `usage:read:platform` opens the route; each section is returned only if the token holds its scope (`billing:read` covers invoices and payments). Sections without scope are omitted.
 
 **Consequences.** Totals are exact and the dashboard makes one call. Schema changes in the five source tables must be mirrored in the reader. If load grows, move to a materialized view refreshed by the scheduler.
-
-**Extension (observability).** `observability.R2dbcBusinessHealthReader` follows the same rule for the health screen: aggregate, SELECT-only counts over `payments.payment`, `payments.refund`, `billing.tax_document` and `incidents.incident`. It requires `platform:operate`.
