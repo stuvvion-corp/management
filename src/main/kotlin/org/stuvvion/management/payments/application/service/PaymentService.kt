@@ -53,6 +53,7 @@ class PaymentService(
     private val clock: Clock,
     private val receipts: PaymentReceiptSender? = null,
     cardGateways: List<org.stuvvion.management.payments.application.port.output.CardChargeGateway> = emptyList(),
+    private val reversals: org.stuvvion.management.payments.application.port.input.RegisterProviderReversal? = null,
 ) : PaymentsApi, ProcessWebhook, RetryNotifications, ApplyProviderEvent {
 
     private val gatewayByProvider = gateways.associateBy { it.provider }
@@ -138,7 +139,7 @@ class PaymentService(
                 apply(provider, ProviderEvent(payment.id, WebhookOutcome.SUCCEEDED, charged.providerReference, charged.amountMinor, null, charged.authorizationCode))
                 "SUCCEEDED"
             }
-            WebhookOutcome.DECLINED, WebhookOutcome.EXPIRED -> {
+            WebhookOutcome.DECLINED, WebhookOutcome.EXPIRED, WebhookOutcome.REVERSED -> {
                 payments.update(payment.endCardAttempt(now()), payment.version)
                 "DECLINED"
             }
@@ -183,6 +184,11 @@ class PaymentService(
 
     override suspend fun apply(provider: PaymentProvider, event: ProviderEvent): WebhookResult {
         val actor = systemActor(provider)
+        if (event.outcome == WebhookOutcome.REVERSED) {
+            val ours = payments.findById(event.paymentId)?.provider == provider
+            val done = ours && reversals?.register(event.paymentId, event.providerReference, actor) == true
+            return if (done) WebhookResult.PROCESSED else WebhookResult.IGNORED
+        }
         val outcome = tx.inTransaction {
             val payment = payments.findById(event.paymentId)?.takeIf { it.provider == provider } ?: return@inTransaction null
             when {

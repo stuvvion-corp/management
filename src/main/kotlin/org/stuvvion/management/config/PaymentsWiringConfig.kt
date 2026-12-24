@@ -135,8 +135,9 @@ class PaymentsWiringConfig {
         @Value("\${management.payments.success-url:}") successUrl: String,
         @Value("\${management.payments.cancel-url:}") cancelUrl: String,
         @Value("\${management.payments.checkout-ttl:PT1H}") ttl: Duration, receipts: PaymentReceiptSender,
+        reversals: org.stuvvion.management.payments.application.port.input.RegisterProviderReversal,
     ): PaymentService = PaymentService(R2dbcPaymentRepository(db), providers.checkout, providers.parsers, listeners, providers.defaultProvider,
-        ReturnUrls(successUrl, cancelUrl), ttl.coerceIn(MIN_TTL, MAX_TTL), audit, tx, clock, receipts, providers.cardCharge)
+        ReturnUrls(successUrl, cancelUrl), ttl.coerceIn(MIN_TTL, MAX_TTL), audit, tx, clock, receipts, providers.cardCharge, reversals)
 
     /** Comprobante de pago por correo (remitente = el de los correos del portal de clientes). */
     @Bean

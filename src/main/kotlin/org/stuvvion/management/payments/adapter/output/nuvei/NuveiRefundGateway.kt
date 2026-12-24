@@ -78,7 +78,7 @@ class NuveiRefundGateway(private val web: NuveiHttp, private val config: NuveiCo
         val status = t["status"]?.jsonPrimitive?.contentOrNull ?: throw PaymentProviderException("nuvei_bad_response")
         val detail = t["status_detail"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
         return when {
-            detail == 7 -> Lookup.Refunded
+            detail == 7 || detail == 29 -> Lookup.Refunded
             status == "success" && detail == 3 -> Lookup.Paid
             else -> Lookup.Other("$status/${detail ?: "?"}")
         }

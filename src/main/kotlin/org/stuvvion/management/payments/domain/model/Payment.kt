@@ -60,7 +60,7 @@ data class Payment(
         val to = when (outcome) {
             WebhookOutcome.SUCCEEDED -> PaymentStatus.SUCCEEDED
             WebhookOutcome.EXPIRED -> PaymentStatus.EXPIRED
-            WebhookOutcome.DECLINED -> throw ConflictException("a declined attempt does not settle the payment")
+            WebhookOutcome.DECLINED, WebhookOutcome.REVERSED -> throw ConflictException("a declined or reversed attempt does not settle the payment")
         }
         return copy(status = to, providerReference = reference ?: providerReference, authorizationCode = authorizationCode ?: this.authorizationCode, settledAt = now, updatedAt = now)
     }

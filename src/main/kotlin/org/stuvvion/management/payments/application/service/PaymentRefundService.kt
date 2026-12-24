@@ -11,10 +11,12 @@ import org.stuvvion.management.audit.api.model.AuditRecord
 import org.stuvvion.management.payments.application.command.RefundPaymentCommand
 import org.stuvvion.management.payments.application.port.input.ConfirmManualRefund
 import org.stuvvion.management.payments.application.port.input.RefundPayment
+import org.stuvvion.management.payments.application.port.input.RegisterProviderReversal
 import org.stuvvion.management.payments.application.port.output.PaymentRepository
 import org.stuvvion.management.payments.application.port.output.RefundGateway
 import org.stuvvion.management.payments.application.port.output.RefundRepository
 import org.stuvvion.management.payments.domain.model.Payment
+import org.stuvvion.management.payments.domain.model.PaymentStatus
 import org.stuvvion.management.payments.domain.model.ProviderRefundResult
 import org.stuvvion.management.payments.domain.model.Refund
 import org.stuvvion.management.payments.domain.model.RefundOutcome
@@ -43,7 +45,7 @@ class PaymentRefundService(
     /** Plazo máximo desde el cobro para reembolsar (≤ 48 h: ventana para anular la factura ante el SRI). */
     private val refundWindow: Duration = Duration.ofHours(48),
     private val listeners: List<org.stuvvion.management.payments.api.RefundSettlementListener> = emptyList(),
-) : RefundPayment, ConfirmManualRefund {
+) : RefundPayment, ConfirmManualRefund, RegisterProviderReversal {
 
     private val gatewayByProvider = gateways.associateBy { it.provider }
     private fun now() = clock.instant().truncatedTo(ChronoUnit.MICROS)
@@ -131,6 +133,32 @@ class PaymentRefundService(
         }
         notifyRefunded(done)
         return done
+    }
+
+    override suspend fun register(paymentId: UUID, providerReference: String?, actor: Actor): Boolean {
+        val payment = payments.findById(paymentId) ?: return false
+        val reference = payment.providerReference ?: return false
+        // Solo la transacción que liquidó este cobro: devolver un cobro duplicado no anula la factura.
+        if (payment.status != PaymentStatus.SUCCEEDED || providerReference != reference) return false
+        val gateway = gatewayByProvider[payment.provider]?.takeIf { it.supports(payment) } ?: return false
+        // El aviso no basta: se consulta al proveedor antes de dar el dinero por devuelto.
+        if (gateway.fetchRefund(reference).outcome != RefundOutcome.SUCCEEDED) return false
+        val existing = refunds.listForPayment(payment.id)
+        val open = existing.firstOrNull { !it.isFinal }
+        if (open != null) {
+            apply(open, ProviderRefundResult(RefundOutcome.SUCCEEDED, null, null), actor, null)
+            return true
+        }
+        val remaining = payment.amountMinor - existing.filter { it.status == RefundStatus.SUCCEEDED }.sumOf { it.amountMinor }
+        if (remaining <= 0) {
+            existing.firstOrNull { it.status == RefundStatus.SUCCEEDED }?.let { notifyRefunded(it) } // reintento tras un oyente fallido
+            return true
+        }
+        val saved = tx.inTransaction {
+            refunds.insertChecked(Refund.request(Uuid7.next(now()), payment, remaining, "reversed at the provider", "provider-reversal", actor.id, null, now()), payment.amountMinor)
+        }
+        apply(saved, ProviderRefundResult(RefundOutcome.SUCCEEDED, null, null), actor, null)
+        return true
     }
 
     private suspend fun record(actor: Actor, action: String, r: Refund, correlationId: String?, outcome: AuditOutcome) =
