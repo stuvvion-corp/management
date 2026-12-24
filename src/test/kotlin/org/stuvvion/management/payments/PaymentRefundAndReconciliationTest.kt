@@ -31,6 +31,7 @@ import org.stuvvion.management.payments.domain.model.Refund
 import org.stuvvion.management.payments.domain.model.RefundOutcome
 import org.stuvvion.management.payments.domain.model.RefundStatus
 import org.stuvvion.management.payments.domain.model.WebhookOutcome
+import org.stuvvion.management.payments.domain.service.ReversalCutoff
 import org.stuvvion.management.shared.domain.exception.ConflictException
 import org.stuvvion.management.shared.domain.exception.InvalidInputException
 import org.stuvvion.management.shared.domain.exception.PaymentProviderException
@@ -106,6 +107,16 @@ class PaymentRefundAndReconciliationTest {
         assertEquals(RefundStatus.SUCCEEDED, r.status); assertEquals(400L, r.amountMinor); assertEquals("re_1", r.providerRefundId)
         assertEquals(Triple(approvals.consumed.single().first, "payment.refund", p.id.toString()), approvals.consumed.single())
         assertTrue(audit.records.any { it.action == "payment.refund.requested" } && audit.records.any { it.action == "payment.refund.succeeded" })
+    }
+
+    @Test fun `after the daily cutoff the API is not called and the bank has to refund`() = runTest {
+        val p = paid().copy(settledAt = now.minusSeconds(86_400 + 3_600))
+        val gw = FakeRefundGateway { ProviderRefundResult(RefundOutcome.FAILED, "pi_1", "refund_not_applied") }
+        val s = PaymentRefundService(PayRepo(p), refs, listOf(gw), approvals, audit, PassThroughTx, clock, cutoffs = mapOf(PaymentProvider.STRIPE to ReversalCutoff.parse("17:00,17:50")))
+        assertEquals(RefundStatus.MANUAL_REQUIRED, s.refund(cmd(p), admin, null).status); assertEquals(0, gw.calls)
+        gw.result = { ProviderRefundResult(RefundOutcome.SUCCEEDED, "pi_1", null) } // un intento anterior sí se había aplicado
+        refs.rows.clear()
+        assertEquals(RefundStatus.SUCCEEDED, s.refund(cmd(p, key = "key-bbbbbbbb"), admin, null).status); assertEquals(0, gw.calls)
     }
 
     @Test fun `same requestKey never duplicates the refund nor the provider call nor the approval`() = runTest {

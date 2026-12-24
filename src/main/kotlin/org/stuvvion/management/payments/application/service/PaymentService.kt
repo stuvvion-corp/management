@@ -9,28 +9,37 @@ import org.stuvvion.management.audit.api.model.AuditOutcome
 import org.stuvvion.management.audit.api.model.AuditRecord
 import org.stuvvion.management.payments.api.PaymentSettlementListener
 import org.stuvvion.management.payments.api.PaymentsApi
+import org.stuvvion.management.payments.api.model.CardPaymentResult
 import org.stuvvion.management.payments.api.model.CheckoutRequest
 import org.stuvvion.management.payments.api.model.CheckoutSession
+import org.stuvvion.management.payments.api.model.EmbeddedCheckout
+import org.stuvvion.management.payments.api.model.PaymentPurpose
 import org.stuvvion.management.payments.api.model.PaymentSettlement
+import org.stuvvion.management.payments.api.model.ThreeDsStep
 import org.stuvvion.management.payments.application.command.WebhookRequest
 import org.stuvvion.management.payments.application.port.input.ApplyProviderEvent
+import org.stuvvion.management.payments.application.port.input.CompletePayment
 import org.stuvvion.management.payments.application.port.input.ProcessWebhook
 import org.stuvvion.management.payments.application.port.input.RetryNotifications
 import org.stuvvion.management.payments.application.port.output.CheckoutGateway
+import org.stuvvion.management.payments.application.port.output.EmbeddedCheckoutGateway
 import org.stuvvion.management.payments.application.port.output.PaymentReceiptSender
 import org.stuvvion.management.payments.application.port.output.PaymentRepository
 import org.stuvvion.management.payments.application.port.output.WebhookParser
+import org.stuvvion.management.payments.application.result.CardChargeResult
 import org.stuvvion.management.payments.application.result.WebhookResult
 import org.stuvvion.management.payments.domain.model.Payment
 import org.stuvvion.management.payments.domain.model.PaymentProvider
 import org.stuvvion.management.payments.domain.model.PaymentStatus
 import org.stuvvion.management.payments.domain.model.ProviderEvent
+import org.stuvvion.management.payments.domain.model.ProviderPaymentStatus
 import org.stuvvion.management.payments.domain.model.WebhookOutcome
 import org.stuvvion.management.payments.domain.model.WebhookParse
 import org.stuvvion.management.payments.domain.service.PaymentRules
 import org.stuvvion.management.shared.application.port.output.TransactionRunner
 import org.stuvvion.management.shared.domain.exception.ConflictException
 import org.stuvvion.management.shared.domain.exception.InvalidInputException
+import org.stuvvion.management.shared.domain.exception.NotFoundException
 import org.stuvvion.management.shared.domain.exception.PaymentNotSentException
 import org.stuvvion.management.shared.domain.exception.PaymentProviderException
 import org.stuvvion.management.shared.domain.model.Actor
@@ -54,11 +63,13 @@ class PaymentService(
     private val receipts: PaymentReceiptSender? = null,
     cardGateways: List<org.stuvvion.management.payments.application.port.output.CardChargeGateway> = emptyList(),
     private val reversals: org.stuvvion.management.payments.application.port.input.RegisterProviderReversal? = null,
-) : PaymentsApi, ProcessWebhook, RetryNotifications, ApplyProviderEvent {
+    embeddedGateways: List<EmbeddedCheckoutGateway> = emptyList(),
+) : PaymentsApi, ProcessWebhook, RetryNotifications, ApplyProviderEvent, CompletePayment {
 
     private val gatewayByProvider = gateways.associateBy { it.provider }
     private val parserByProvider = parsers.associateBy { it.provider }
     private val cardByProvider = cardGateways.associateBy { it.provider }
+    private val embeddedByProvider = embeddedGateways.associateBy { it.provider }
 
     private fun now() = clock.instant().truncatedTo(ChronoUnit.MICROS)
     private fun systemActor(provider: PaymentProvider) = Actor("payments:" + provider.name.lowercase(), ActorType.SYSTEM)
@@ -101,7 +112,7 @@ class PaymentService(
     }
 
     // ---- cobro directo con tarjeta tokenizada ----
-    override suspend fun startCardPayment(request: org.stuvvion.management.payments.api.model.CardPaymentRequest): org.stuvvion.management.payments.api.model.CardPaymentResult {
+    override suspend fun startCardPayment(request: org.stuvvion.management.payments.api.model.CardPaymentRequest): CardPaymentResult {
         PaymentRules.requireValid(CheckoutRequest(request.purpose, request.referenceId, request.organizationId, request.amountMinor, request.currency,
             request.description, request.payerEmail, request.provider))
         if (request.cardToken.isBlank() || request.cardToken.length > 128 || request.userId.isBlank()) throw InvalidInputException("invalid card token")
@@ -124,7 +135,7 @@ class PaymentService(
         // La reserva se guarda ANTES de llamar: el proveedor no tiene clave de idempotencia y un segundo envío sería un segundo cobro.
         val payment = payments.update(opened.beginCardAttempt(now, CARD_ATTEMPT_HOLD), opened.version) ?: throw ConflictException("payment was modified concurrently")
         val charged = try {
-            gateway.charge(payment, request.cardToken, request.userId, request.payerEmail.trim())
+            gateway.charge(payment, request.cardToken, request.userId, request.payerEmail.trim(), request.threeDs)
         } catch (e: PaymentNotSentException) {
             payments.update(payment.endCardAttempt(now()), payment.version)
             throw e
@@ -134,24 +145,103 @@ class PaymentService(
             throw e
         }
         record(systemActor(provider), "payment.card_charge", payment, AuditOutcome.SUCCESS, mapOf("result" to (charged.outcome?.name ?: "PENDING")))
-        val status = when (charged.outcome) {
-            WebhookOutcome.SUCCEEDED -> {
-                apply(provider, ProviderEvent(payment.id, WebhookOutcome.SUCCEEDED, charged.providerReference, charged.amountMinor, null, charged.authorizationCode))
+        return resolve(payment, charged)
+    }
+
+    /** Aplica el resultado de un intento con tarjeta (primer envío o continuación 3DS). */
+    private suspend fun resolve(payment: Payment, charged: CardChargeResult): CardPaymentResult {
+        val reference = charged.providerReference
+        val action = charged.threeDs
+        val status = when {
+            charged.outcome == WebhookOutcome.SUCCEEDED -> {
+                apply(payment.provider, ProviderEvent(payment.id, WebhookOutcome.SUCCEEDED, reference, charged.amountMinor, null, charged.authorizationCode))
                 "SUCCEEDED"
             }
-            WebhookOutcome.DECLINED, WebhookOutcome.EXPIRED, WebhookOutcome.REVERSED -> {
+            // Si el webhook se adelantó, la versión ya cambió y no hay nada que guardar.
+            charged.outcome == null && charged.awaitingResult -> {
+                reference?.let { payments.update(payment.withCardAttemptReference(it, now()), payment.version) }
+                "PENDING"
+            }
+            charged.outcome == null && action != null && reference != null -> {
+                payments.update(payment.awaitingAuthentication(action.step, reference, now()), payment.version) ?: throw ConflictException("payment was modified concurrently")
+                "AUTHENTICATION_REQUIRED"
+            }
+            // Rechazo, o una autenticación que aquí nadie puede completar: no se cobró y el cliente puede reintentar.
+            else -> {
                 payments.update(payment.endCardAttempt(now()), payment.version)
                 "DECLINED"
             }
-            null -> {
-                // Si el webhook se adelantó, la versión ya cambió y no hay nada que guardar.
-                val next = if (charged.awaitingResult) charged.providerReference?.let { payment.withCardAttemptReference(it, now()) } else payment.endCardAttempt(now())
-                if (next != null) payments.update(next, payment.version)
-                "PENDING"
-            }
         }
-        return org.stuvvion.management.payments.api.model.CardPaymentResult(payment.id, provider.name, status, charged.message)
+        return CardPaymentResult(payment.id, payment.provider.name, status, charged.message, action?.takeIf { status == "AUTHENTICATION_REQUIRED" })
     }
+
+    override suspend fun continueAuthentication(organizationId: UUID, paymentId: UUID, step: ThreeDsStep, cres: String?): CardPaymentResult {
+        if (step == ThreeDsStep.CHALLENGE && (cres == null || !CRES.matches(cres))) throw InvalidInputException("invalid challenge response")
+        val current = owned(organizationId, paymentId)
+        if (current.status == PaymentStatus.SUCCEEDED) return CardPaymentResult(current.id, current.provider.name, "SUCCEEDED", null)
+        val gateway = cardByProvider[current.provider] ?: throw InvalidInputException("card payments are not enabled")
+        // Se reserva antes de llamar: a partir de aquí el proveedor puede aprobar el cobro.
+        val payment = payments.update(current.resumeAuthentication(step, now()), current.version) ?: throw ConflictException("payment was modified concurrently")
+        val charged = try {
+            gateway.continueAuthentication(payment, organizationId.toString(), step, cres?.takeIf { step == ThreeDsStep.CHALLENGE })
+        } catch (e: PaymentNotSentException) {
+            payments.update(payment.awaitingAuthentication(step, payment.cardAttemptReference!!, now()), payment.version)
+            throw e
+        } catch (e: PaymentProviderException) {
+            record(systemActor(payment.provider), "payment.card_authentication", payment, AuditOutcome.FAILURE, mapOf("step" to step.name, "result" to "UNKNOWN"))
+            throw e
+        }
+        record(systemActor(payment.provider), "payment.card_authentication", payment, AuditOutcome.SUCCESS,
+            mapOf("step" to step.name, "result" to (charged.outcome?.name ?: "PENDING")))
+        return resolve(payment, charged)
+    }
+
+    override suspend fun hasUnresolvedCardPayment(purpose: PaymentPurpose, referenceId: UUID): Boolean =
+        payments.findOpen(purpose, referenceId)?.hasUnresolvedCardAttempt == true
+
+    // ---- modal del proveedor (pago único) ----
+    override suspend fun startEmbeddedCheckout(request: CheckoutRequest): EmbeddedCheckout {
+        PaymentRules.requireValid(request)
+        val email = request.payerEmail?.trim()?.takeIf { it.isNotEmpty() } ?: throw InvalidInputException("payerEmail is required")
+        val provider = resolve(request.provider)
+        val gateway = embeddedByProvider[provider] ?: throw InvalidInputException("the payment form is not enabled")
+        val now = now()
+        val existing = payments.findOpen(request.purpose, request.referenceId)
+        val payment = existing ?: try {
+            payments.insert(Payment.open(Uuid7.next(now), provider, request.purpose, request.referenceId, request.organizationId,
+                request.amountMinor, request.currency, request.description.trim(), now, email))
+        } catch (e: ConflictException) {
+            payments.findOpen(request.purpose, request.referenceId) ?: throw e
+        }
+        if (!sameTerms(payment, request, provider)) throw ConflictException("a payment is already open for this item")
+        if (payment.isCardAttemptInProgress(now, CARD_ATTEMPT_HOLD)) throw ConflictException("a card payment for this item is still being confirmed")
+        val saved = if (payment.payerEmail == null) payments.update(payment.copy(payerEmail = email, updatedAt = now), payment.version) ?: payment else payment
+        val reference = gateway.createReference(saved, request.organizationId.toString(), email)
+        // Queda constancia de que hay un modal: un rechazo suyo no puede confundirse con el de una tarjeta tokenizada.
+        if (saved.checkoutUrl == null) payments.update(saved.copy(providerSessionId = reference, updatedAt = now()), saved.version)
+        record(systemActor(provider), "payment.checkout.started", saved, AuditOutcome.SUCCESS, mapOf("mode" to "EMBEDDED", "purpose" to saved.purpose.name))
+        return EmbeddedCheckout(saved.id, provider.name, reference, gateway.environment)
+    }
+
+    override suspend fun confirmEmbedded(organizationId: UUID, paymentId: UUID, transactionId: String): CardPaymentResult {
+        if (!TRANSACTION_ID.matches(transactionId)) throw InvalidInputException("invalid transaction id")
+        val payment = owned(organizationId, paymentId)
+        fun result(status: String) = CardPaymentResult(payment.id, payment.provider.name, status, null)
+        if (payment.status == PaymentStatus.SUCCEEDED) return result("SUCCEEDED")
+        val gateway = embeddedByProvider[payment.provider] ?: throw InvalidInputException("the payment form is not enabled")
+        val found = try { gateway.fetchTransaction(payment, transactionId) } catch (_: PaymentProviderException) { return result("PENDING") } // lo resuelve el webhook
+        return when (found) {
+            is ProviderPaymentStatus.Paid -> {
+                apply(payment.provider, ProviderEvent(payment.id, WebhookOutcome.SUCCEEDED, found.reference, found.amountMinor, found.currency, found.authorizationCode))
+                result(if (payments.findById(payment.id)?.status == PaymentStatus.SUCCEEDED) "SUCCEEDED" else "PENDING")
+            }
+            is ProviderPaymentStatus.Declined -> result("DECLINED")
+            else -> result("PENDING")
+        }
+    }
+
+    private suspend fun owned(organizationId: UUID, paymentId: UUID): Payment =
+        payments.findById(paymentId)?.takeIf { it.organizationId == organizationId } ?: throw NotFoundException("payment")
 
     /** Mismo cobro, todavía sin enlace y sin un intento con tarjeta por resolver. */
     private fun canAddCheckout(existing: Payment, request: CheckoutRequest, provider: PaymentProvider, now: java.time.Instant): Boolean =
@@ -206,9 +296,9 @@ class PaymentService(
                 }
                 event.outcome == WebhookOutcome.DECLINED -> {
                     record(actor, "payment.attempt_declined", payment, AuditOutcome.SUCCESS, emptyMap())
-                    // Con enlace y tarjeta a la vez, un rechazo sin referencia conocida podría ser del enlace: no libera la reserva.
+                    // Con enlace o modal y tarjeta a la vez, un rechazo sin referencia conocida podría no ser de la tarjeta: no libera la reserva.
                     val ofCardAttempt = payment.cardAttemptAt != null &&
-                        if (payment.cardAttemptReference != null) payment.cardAttemptReference == event.providerReference else payment.checkoutUrl == null
+                        if (payment.cardAttemptReference != null) payment.cardAttemptReference == event.providerReference else payment.checkoutUrl == null && payment.providerSessionId == null
                     if (ofCardAttempt && payments.update(payment.endCardAttempt(now()), payment.version) == null) throw ConflictException("payment was modified concurrently")
                     null
                 }
@@ -241,7 +331,8 @@ class PaymentService(
     private suspend fun notify(payment: Payment) {
         if (payment.isOpen || payment.notifiedAt != null) return
         val settlement = PaymentSettlement(payment.id, payment.purpose, payment.referenceId, payment.organizationId,
-            payment.status == PaymentStatus.SUCCEEDED, payment.provider.name.lowercase() + ":" + (payment.providerReference ?: payment.id.toString()))
+            payment.status == PaymentStatus.SUCCEEDED, payment.provider.name.lowercase() + ":" + (payment.providerReference ?: payment.id.toString()),
+            payment.isCardAttempt(payment.providerReference))
         listeners.forEach { it.onSettled(settlement) }
         payments.markNotified(payment.id, now())
     }
@@ -269,5 +360,8 @@ class PaymentService(
     private companion object { const val RETRY_AFTER_SECONDS = 60L; const val RETRY_BATCH = 50
         /** Nuvei reintenta sus avisos durante 48 h: hasta entonces un intento sin resultado aún puede aparecer como aprobado. */
         val CARD_ATTEMPT_HOLD: Duration = Duration.ofHours(48)
+        val TRANSACTION_ID = Regex("^[A-Za-z0-9._-]{1,64}$")
+        /** CRes de 3DS 2: base64 (url). */
+        val CRES = Regex("^[A-Za-z0-9+/_=-]{1,20000}$")
         val log: org.slf4j.Logger = org.slf4j.LoggerFactory.getLogger(PaymentService::class.java) }
 }

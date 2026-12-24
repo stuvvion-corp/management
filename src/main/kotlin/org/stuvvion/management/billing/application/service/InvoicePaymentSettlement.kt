@@ -22,6 +22,7 @@ class InvoicePaymentSettlement(
     private val clock: Clock,
     private val subscriptions: org.stuvvion.management.entitlements.api.TenantSubscriptionsApi? = null,
     private val tax: TaxInvoicing = TaxInvoicing.Disabled,
+    private val renewals: AutoRenewalActivation? = null,
 ) : PaymentSettlementListener {
 
     private val actor = Actor("payments", ActorType.SYSTEM)
@@ -48,6 +49,9 @@ class InvoicePaymentSettlement(
         }
         // Primer pago de una suscripción sin prueba: la factura pagada la activa. Idempotente (sin suscripción pendiente no hace nada)
         // y fuera de la transacción de la factura; si falla, la excepción sube y el proveedor/planificador reintenta.
-        if (paid != null) subscriptions?.confirmPayment(paid.organizationId, paid.appKey, actor.id, null)
+        if (paid != null) {
+            subscriptions?.confirmPayment(paid.organizationId, paid.appKey, actor.id, null)
+            renewals?.onInvoicePaid(paid, settlement.byCardToken)
+        }
     }
 }

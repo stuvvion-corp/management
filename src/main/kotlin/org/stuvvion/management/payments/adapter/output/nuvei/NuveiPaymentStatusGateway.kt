@@ -29,19 +29,21 @@ class NuveiPaymentStatusGateway(private val web: NuveiHttp, private val config: 
         return parse(id, reply.body)
     }
 
-    internal fun parse(id: String, body: String): ProviderPaymentStatus {
-        val tx = try { Json.parseToJsonElement(body).jsonObject["transaction"]?.jsonObject } catch (_: Exception) { null }
-            ?: throw PaymentProviderException("nuvei_bad_response")
-        val status = tx.str("status")
-        return when {
-            // Un importe ilegible en un pago aprobado nunca se da por bueno.
-            status == "success" && tx.str("status_detail") == "3" -> ProviderPaymentStatus.Paid(id,
-                tx.str("amount")?.let { MinorUnits.toMinor(it, "USD") } ?: throw PaymentProviderException("nuvei_bad_response"),
-                "USD", tx.str("authorization_code")?.take(64))
-            status == "failure" || status == "cancelled" -> ProviderPaymentStatus.Declined(id)
-            else -> ProviderPaymentStatus.Open
+    companion object {
+        internal fun parse(id: String, body: String): ProviderPaymentStatus {
+            val tx = try { Json.parseToJsonElement(body).jsonObject["transaction"]?.jsonObject } catch (_: Exception) { null }
+                ?: throw PaymentProviderException("nuvei_bad_response")
+            val status = tx.str("status")
+            return when {
+                // Un importe ilegible en un pago aprobado nunca se da por bueno.
+                status == "success" && tx.str("status_detail") == "3" -> ProviderPaymentStatus.Paid(id,
+                    tx.str("amount")?.let { MinorUnits.toMinor(it, "USD") } ?: throw PaymentProviderException("nuvei_bad_response"),
+                    "USD", tx.str("authorization_code")?.take(64))
+                status == "failure" || status == "cancelled" -> ProviderPaymentStatus.Declined(id)
+                else -> ProviderPaymentStatus.Open
+            }
         }
-    }
 
-    private fun JsonObject.str(k: String): String? = this[k]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }?.takeIf { it.isNotBlank() }
+        private fun JsonObject.str(k: String): String? = this[k]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }?.takeIf { it.isNotBlank() }
+    }
 }

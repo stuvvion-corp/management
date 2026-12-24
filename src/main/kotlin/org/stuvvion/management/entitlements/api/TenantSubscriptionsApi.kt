@@ -1,5 +1,6 @@
 package org.stuvvion.management.entitlements.api
 
+import java.time.Instant
 import java.util.UUID
 import org.stuvvion.management.entitlements.api.model.TenantSubscriptionView
 
@@ -28,4 +29,10 @@ interface TenantSubscriptionsApi {
 
     /** Primer pago confirmado: pasa una suscripción PENDING_PAYMENT a ACTIVE (el período empieza ahora). Idempotente: sin suscripción pendiente no hace nada. */
     suspend fun confirmPayment(organizationId: UUID, appKey: String, actorId: String, correlationId: String?)
+
+    /**
+     * Cuota del período siguiente pagada: extiende la suscripción si su período aún termina en [expectedPeriodEnd] (repetirlo no la extiende dos veces).
+     * Una suscripción suspendida, cancelada o sin período no cambia.
+     */
+    suspend fun renewPeriod(organizationId: UUID, appKey: String, expectedPeriodEnd: Instant, actorId: String, correlationId: String?): TenantSubscriptionView
 }

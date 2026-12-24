@@ -91,6 +91,11 @@ services:
       NUVEI_JS_ENV: ${NUVEI_JS_ENV:-stg}
       NUVEI_CLIENT_APP_CODE: ${NUVEI_CLIENT_APP_CODE:-}
       NUVEI_CLIENT_APP_KEY: ${NUVEI_CLIENT_APP_KEY:-}
+      # Own card form: true ONLY once PCI DSS certified.
+      NUVEI_PCI_DIRECT_CARD_ENABLED: ${NUVEI_PCI_DIRECT_CARD_ENABLED:-false}
+      # Medianet and DataFast daily cutoffs (Guayaquil time): after them the bank does the refund.
+      NUVEI_REVERSAL_CUTOFFS: ${NUVEI_REVERSAL_CUTOFFS:-17:00,17:50}
+      BILLING_RENEWAL_NOTICE_BEFORE: ${BILLING_RENEWAL_NOTICE_BEFORE:-P3D}
       NUVEI_VAT_PERCENT: ${NUVEI_VAT_PERCENT:-15}
       NUVEI_FALLBACK_EMAIL: ${NUVEI_FALLBACK_EMAIL:-}
       # Plazo máximo para reembolsar (tope 48 h: ventana de anulación de la factura ante el SRI)

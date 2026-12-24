@@ -1,5 +1,7 @@
 package org.stuvvion.management.payments.application.port.output
 
+import org.stuvvion.management.payments.api.model.ThreeDsBrowser
+import org.stuvvion.management.payments.api.model.ThreeDsStep
 import org.stuvvion.management.payments.domain.model.Payment
 import org.stuvvion.management.payments.domain.model.PaymentProvider
 import org.stuvvion.management.payments.application.result.CardChargeResult
@@ -12,5 +14,8 @@ interface CardChargeGateway {
      * @throws org.stuvvion.management.shared.domain.exception.PaymentNotSentException si la petición no llegó a salir: es seguro repetirla.
      * @throws org.stuvvion.management.shared.domain.exception.PaymentProviderException si el resultado es desconocido: el cobro pudo haberse hecho.
      */
-    suspend fun charge(payment: Payment, cardToken: String, userId: String, payerEmail: String): CardChargeResult
+    suspend fun charge(payment: Payment, cardToken: String, userId: String, payerEmail: String, threeDs: ThreeDsBrowser? = null): CardChargeResult
+
+    /** Sigue la autenticación 3DS de [Payment.cardAttemptReference]. @throws org.stuvvion.management.shared.domain.exception.PaymentProviderException si el resultado es desconocido. */
+    suspend fun continueAuthentication(payment: Payment, userId: String, step: ThreeDsStep, cres: String?): CardChargeResult
 }

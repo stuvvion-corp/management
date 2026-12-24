@@ -7,5 +7,6 @@ enum class SubscriptionEventType {
     CANCEL_SCHEDULED,
     CANCELED,
     SUSPENDED,
-    REACTIVATED
+    REACTIVATED,
+    RENEWED
 }

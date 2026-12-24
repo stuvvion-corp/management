@@ -85,6 +85,21 @@ data class Subscription(
         return Transition(copy(status = SubscriptionStatus.ACTIVE, trialEnd = null, updatedAt = now), SubscriptionEventType.REACTIVATED)
     }
 
+    /**
+     * Cuota del período siguiente pagada: empieza donde terminó el actual y aplica el cambio de plan programado. Si venía atrasada avanza hasta el
+     * período vigente. [unit] es la del plan que queda.
+     */
+    fun renewed(unit: PeriodUnit, now: Instant): Transition {
+        requireOperable("renew")
+        var start = periodEnd ?: throw ConflictException("a subscription without a period end does not renew")
+        var end = unit.after(start)
+        while (!end.isAfter(now)) { start = end; end = unit.after(end) }
+        return Transition(
+            copy(planVersionId = pendingPlanVersionId ?: planVersionId, pendingPlanVersionId = null, periodStart = start, periodEnd = end, updatedAt = now),
+            SubscriptionEventType.RENEWED,
+        )
+    }
+
     fun periodEnded(unit: PeriodUnit?, by: String, now: Instant): Transition? {
         val end = periodEnd ?: return null
         if (status == SubscriptionStatus.CANCELED || now.isBefore(end)) return null

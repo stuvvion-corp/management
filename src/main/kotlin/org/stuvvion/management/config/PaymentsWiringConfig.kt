@@ -26,6 +26,7 @@ import org.stuvvion.management.mail.api.MailSender
 import org.stuvvion.management.payments.adapter.output.mail.EmailPaymentReceiptSender
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiCheckoutGateway
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiConfig
+import org.stuvvion.management.payments.adapter.output.nuvei.NuveiEmbeddedCheckoutGateway
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiHttp
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiPaymentStatusGateway
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiRefundGateway
@@ -43,6 +44,7 @@ import org.stuvvion.management.payments.adapter.output.stripe.StripeRefundGatewa
 import org.stuvvion.management.payments.adapter.output.stripe.StripeWebhookParser
 import org.stuvvion.management.payments.api.PaymentSettlementListener
 import org.stuvvion.management.payments.application.port.output.CheckoutGateway
+import org.stuvvion.management.payments.application.port.output.EmbeddedCheckoutGateway
 import org.stuvvion.management.payments.application.port.output.PaymentReceiptSender
 import org.stuvvion.management.payments.application.port.output.PaymentStatusGateway
 import org.stuvvion.management.payments.application.port.output.RefundGateway
@@ -54,6 +56,7 @@ import org.stuvvion.management.payments.application.service.PaymentRefundService
 import org.stuvvion.management.payments.application.service.PaymentService
 import org.stuvvion.management.payments.application.service.ReturnUrls
 import org.stuvvion.management.payments.domain.model.PaymentProvider
+import org.stuvvion.management.payments.domain.service.ReversalCutoff
 import org.stuvvion.management.shared.application.port.output.TransactionRunner
 
 /**
@@ -71,7 +74,8 @@ class PaymentsWiringConfig {
     fun invoicePaymentSettlement(
         db: DatabaseClient, audit: AuditRecorder, tx: TransactionRunner, clock: Clock,
         subscriptions: org.stuvvion.management.entitlements.api.TenantSubscriptionsApi, tax: TaxInvoicing,
-    ): PaymentSettlementListener = InvoicePaymentSettlement(R2dbcBillingRepository(db), audit, tx, clock, subscriptions, tax)
+        renewals: org.stuvvion.management.billing.application.service.AutoRenewalActivation,
+    ): PaymentSettlementListener = InvoicePaymentSettlement(R2dbcBillingRepository(db), audit, tx, clock, subscriptions, tax, renewals)
 
     @Bean
     fun paymentProviders(
@@ -99,6 +103,7 @@ class PaymentsWiringConfig {
         val refundGateways = mutableListOf<RefundGateway>()
         val cardGateways = mutableListOf<org.stuvvion.management.payments.application.port.output.CardChargeGateway>()
         val statusGateways = mutableListOf<PaymentStatusGateway>()
+        val embeddedGateways = mutableListOf<EmbeddedCheckoutGateway>()
         if (enabled) {
             check(successUrl.isNotBlank() && cancelUrl.isNotBlank()) { "management.payments.success-url and cancel-url are required" }
             if (stripeEnabled) {
@@ -118,6 +123,7 @@ class PaymentsWiringConfig {
                 val http = NuveiHttp(WebClient.builder().clientConnector(connector).build(), cfg, clock)
                 gateways += NuveiCheckoutGateway(http, cfg)
                 cardGateways += org.stuvvion.management.payments.adapter.output.nuvei.NuveiCardChargeGateway(http, cfg)
+                embeddedGateways += NuveiEmbeddedCheckoutGateway(http, cfg)
                 refundGateways += NuveiRefundGateway(http, cfg)
                 statusGateways += NuveiPaymentStatusGateway(http, cfg)
                 parsers += NuveiWebhookParser(nuveiAppCode, nuveiAppKey)
@@ -126,7 +132,7 @@ class PaymentsWiringConfig {
         val default = gateways.map { it.provider }.let { enabledProviders ->
             PaymentProvider.entries.firstOrNull { it.name.equals(defaultProvider, true) }?.takeIf { it in enabledProviders } ?: enabledProviders.firstOrNull()
         }
-        return PaymentProviders(gateways, parsers, refundGateways, statusGateways, default, cardGateways)
+        return PaymentProviders(gateways, parsers, refundGateways, statusGateways, default, cardGateways, embeddedGateways)
     }
 
     @Bean
@@ -137,7 +143,7 @@ class PaymentsWiringConfig {
         @Value("\${management.payments.checkout-ttl:PT1H}") ttl: Duration, receipts: PaymentReceiptSender,
         reversals: org.stuvvion.management.payments.application.port.input.RegisterProviderReversal,
     ): PaymentService = PaymentService(R2dbcPaymentRepository(db), providers.checkout, providers.parsers, listeners, providers.defaultProvider,
-        ReturnUrls(successUrl, cancelUrl), ttl.coerceIn(MIN_TTL, MAX_TTL), audit, tx, clock, receipts, providers.cardCharge, reversals)
+        ReturnUrls(successUrl, cancelUrl), ttl.coerceIn(MIN_TTL, MAX_TTL), audit, tx, clock, receipts, providers.cardCharge, reversals, providers.embedded)
 
     /** Comprobante de pago por correo (remitente = el de los correos del portal de clientes). */
     @Bean
@@ -148,10 +154,11 @@ class PaymentsWiringConfig {
     fun paymentRefundService(
         db: DatabaseClient, providers: PaymentProviders, approvals: ApprovalApi, audit: AuditRecorder, tx: TransactionRunner, clock: Clock,
         @Value("\${management.payments.refund-window:PT48H}") refundWindow: Duration,
+        @Value("\${management.payments.nuvei.reversal-cutoffs:17:00,17:50}") nuveiCutoffs: String,
         refundListeners: List<org.stuvvion.management.payments.api.RefundSettlementListener>,
     ) = PaymentRefundService(R2dbcPaymentRepository(db), R2dbcRefundRepository(db), providers.refunds, approvals, audit, tx, clock,
         // Tope de 48 h: el reembolso debe caber en el plazo máximo para anular la factura ante el SRI.
-        refundWindow.coerceIn(Duration.ofHours(1), MAX_REFUND_WINDOW), refundListeners)
+        refundWindow.coerceIn(Duration.ofHours(1), MAX_REFUND_WINDOW), mapOf(PaymentProvider.NUVEI to ReversalCutoff.parse(nuveiCutoffs)), refundListeners)
 
     @Bean
     fun invoiceRefundSettlement(db: DatabaseClient, audit: AuditRecorder, tx: TransactionRunner, clock: Clock, tax: TaxInvoicing): org.stuvvion.management.payments.api.RefundSettlementListener =
@@ -174,8 +181,10 @@ class PaymentsWiringConfig {
     @ConditionalOnProperty(name = ["management.payments.enabled"], havingValue = "true")
     fun paymentNotificationRetryScheduler(service: PaymentService, lock: DistributedLock) = PaymentNotificationRetryScheduler(service, lock)
 
-    @Bean fun invoiceCheckoutService(db: DatabaseClient, payments: PaymentService, tax: TaxInvoicing) =
-        InvoiceCheckoutService(R2dbcBillingRepository(db), payments, tax)
+    @Bean fun invoiceCheckoutService(
+        payable: org.stuvvion.management.billing.application.service.PayableInvoices, payments: PaymentService,
+        @Value("\${management.payments.nuvei.pci-direct-card-enabled:false}") directCardEnabled: Boolean,
+    ) = InvoiceCheckoutService(payable, payments, directCardEnabled)
 
     private companion object {
         val MIN_TTL: Duration = Duration.ofMinutes(30) // mínimo de Stripe para expires_at

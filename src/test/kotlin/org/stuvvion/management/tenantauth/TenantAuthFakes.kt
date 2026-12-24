@@ -126,4 +126,6 @@ internal class FakeSubscriptions : TenantSubscriptionsApi {
     override suspend fun confirmPayment(organizationId: UUID, appKey: String, actorId: String, correlationId: String?) {
         live[organizationId to appKey]?.takeIf { it.status == "PENDING_PAYMENT" }?.let { live[organizationId to appKey] = it.copy(status = "ACTIVE") }
     }
+    override suspend fun renewPeriod(organizationId: UUID, appKey: String, expectedPeriodEnd: Instant, actorId: String, correlationId: String?) =
+        live[organizationId to appKey] ?: throw org.stuvvion.management.shared.domain.exception.NotFoundException("subscription")
 }

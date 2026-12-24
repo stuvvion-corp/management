@@ -16,12 +16,14 @@ import org.stuvvion.management.payments.application.port.output.PaymentRepositor
 import org.stuvvion.management.payments.application.port.output.RefundGateway
 import org.stuvvion.management.payments.application.port.output.RefundRepository
 import org.stuvvion.management.payments.domain.model.Payment
+import org.stuvvion.management.payments.domain.model.PaymentProvider
 import org.stuvvion.management.payments.domain.model.PaymentStatus
 import org.stuvvion.management.payments.domain.model.ProviderRefundResult
 import org.stuvvion.management.payments.domain.model.Refund
 import org.stuvvion.management.payments.domain.model.RefundOutcome
 import org.stuvvion.management.payments.domain.model.RefundStatus
 import org.stuvvion.management.payments.domain.service.RefundRules
+import org.stuvvion.management.payments.domain.service.ReversalCutoff
 import org.stuvvion.management.shared.application.port.output.TransactionRunner
 import org.stuvvion.management.shared.domain.exception.ConflictException
 import org.stuvvion.management.shared.domain.exception.InvalidInputException
@@ -44,6 +46,8 @@ class PaymentRefundService(
     private val clock: Clock,
     /** Plazo máximo desde el cobro para reembolsar (≤ 48 h: ventana para anular la factura ante el SRI). */
     private val refundWindow: Duration = Duration.ofHours(48),
+    /** Cierre diario tras el cual el reverso por API ya no es posible y la devolución la hace el banco. */
+    private val cutoffs: Map<PaymentProvider, ReversalCutoff> = emptyMap(),
     private val listeners: List<org.stuvvion.management.payments.api.RefundSettlementListener> = emptyList(),
 ) : RefundPayment, ConfirmManualRefund, RegisterProviderReversal {
 
@@ -79,7 +83,12 @@ class PaymentRefundService(
 
     private suspend fun dispatch(refund: Refund, payment: Payment, actor: Actor, correlationId: String?): Refund {
         val gateway = gatewayByProvider[payment.provider]?.takeIf { it.supports(payment) }
-        if (gateway == null) {
+        if (gateway != null && pastCutoff(payment)) {
+            // Un intento anterior con resultado desconocido pudo aplicarse: se consulta antes de pedir la devolución al banco.
+            val before = gateway.fetchRefund(payment.providerReference!!)
+            if (before.outcome == RefundOutcome.SUCCEEDED) return apply(refund, before, actor, correlationId)
+        }
+        if (gateway == null || pastCutoff(payment)) {
             return tx.inTransaction {
                 val saved = refunds.update(refund.requireManual(now()), refund.version) ?: throw ConflictException("refund was modified concurrently")
                 record(actor, "payment.refund.manual_required", saved, correlationId, AuditOutcome.SUCCESS)
@@ -88,6 +97,11 @@ class PaymentRefundService(
         }
         val result = gateway.refund(payment, refund) // si lanza PaymentProviderException queda PENDING y se reintenta con la misma clave
         return apply(refund, result, actor, correlationId)
+    }
+
+    private fun pastCutoff(payment: Payment): Boolean {
+        val settled = payment.settledAt ?: return false
+        return cutoffs[payment.provider]?.let { !now().isBefore(it.deadline(settled)) } ?: false
     }
 
     /** Aplica el resultado del proveedor. Idempotente: un reembolso final no cambia. */

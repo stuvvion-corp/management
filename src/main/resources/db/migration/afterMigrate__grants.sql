@@ -29,7 +29,7 @@ BEGIN
         GRANT SELECT, INSERT ON metering.usage_event, metering.period_close TO management_app;
         GRANT SELECT, INSERT, UPDATE ON metering.usage_aggregate TO management_app;
         -- Billing: updatable rates/invoices (status), insert-only lines
-        GRANT SELECT, INSERT, UPDATE ON billing.rate, billing.invoice, billing.customer_profile, billing.tax_document TO management_app;
+        GRANT SELECT, INSERT, UPDATE ON billing.rate, billing.invoice, billing.customer_profile, billing.tax_document, billing.auto_renewal TO management_app;
         GRANT SELECT, INSERT ON billing.invoice_line TO management_app;
         REVOKE DELETE, TRUNCATE ON ALL TABLES IN SCHEMA metering, billing FROM management_app;
         -- Maintenance of audit partitions (SECURITY DEFINER, see V9)

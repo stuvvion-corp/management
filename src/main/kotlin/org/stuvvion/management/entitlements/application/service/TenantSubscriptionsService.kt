@@ -1,6 +1,7 @@
 package org.stuvvion.management.entitlements.application.service
 
 import java.time.Clock
+import java.time.Instant
 import java.util.UUID
 import org.stuvvion.management.entitlements.api.TenantSubscriptionsApi
 import org.stuvvion.management.entitlements.api.model.TenantSubscriptionView
@@ -12,6 +13,7 @@ import org.stuvvion.management.entitlements.application.port.input.ChangeSubscri
 import org.stuvvion.management.entitlements.application.port.input.ReactivateSubscription
 import org.stuvvion.management.entitlements.domain.model.SubscriptionStatus
 import org.stuvvion.management.entitlements.application.port.output.SubscriptionRepository
+import org.stuvvion.management.entitlements.domain.model.PeriodUnit
 import org.stuvvion.management.entitlements.domain.model.Subscription
 import org.stuvvion.management.plans.api.PlanCatalogApi
 import org.stuvvion.management.plans.api.PlanPricingApi
@@ -69,6 +71,13 @@ class TenantSubscriptionsService(
         val current = subscriptions.findLive(organizationId, appKey) ?: return
         if (current.status != SubscriptionStatus.PENDING_PAYMENT) return
         activator.activate(organizationId, current.id, current.version, Actor(actorId, ActorType.SYSTEM), correlationId)
+    }
+
+    override suspend fun renewPeriod(organizationId: UUID, appKey: String, expectedPeriodEnd: Instant, actorId: String, correlationId: String?): TenantSubscriptionView {
+        val current = subscriptions.findLive(organizationId, appKey) ?: throw NotFoundException("subscription")
+        val unit = PeriodUnit.fromName(pricing.price(current.pendingPlanVersionId ?: current.planVersionId)?.period)
+        if (current.periodEnd != expectedPeriodEnd || current.status != SubscriptionStatus.ACTIVE || current.cancelAtPeriodEnd || unit == null) return current.toView()
+        return activator.renew(organizationId, current.id, unit, current.version, Actor(actorId, ActorType.SYSTEM), correlationId).toView()
     }
 
     private fun Subscription.toView() = TenantSubscriptionView(

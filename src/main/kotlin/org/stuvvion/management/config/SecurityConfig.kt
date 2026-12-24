@@ -105,6 +105,9 @@ class SecurityConfig {
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/tenant/sso/validate").hasAuthority("SCOPE_tenant:sso:validate")
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/payments/webhooks/stripe").permitAll()
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/payments/webhooks/nuvei").permitAll()
+                // Reto 3DS: marco y retorno del banco. No leen ni cambian datos.
+                ex.pathMatchers(HttpMethod.GET, "/api/v1/payments/nuvei/3ds-frame").permitAll()
+                ex.pathMatchers(HttpMethod.POST, "/api/v1/payments/nuvei/3ds-return").permitAll()
                 // Más específico primero (gana la primera regla que coincide). El filtrado fino (tenant/servicio/plataforma)
                 // lo hace EntitlementService con el contexto del token; aquí solo se exige un scope válido.
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/organizations/*/entitlements")
@@ -146,8 +149,11 @@ class SecurityConfig {
                     .hasAuthority("SCOPE_payments:read")
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/platform/payments/**")
                     .hasAuthority("SCOPE_payments:refund")
-                ex.pathMatchers(HttpMethod.GET, "/api/v1/payments/nuvei/client-config").hasAuthority("SCOPE_invoices:pay")
+                ex.pathMatchers(HttpMethod.GET, "/api/v1/payments/nuvei/client-config", "/api/v1/organizations/*/invoices/*/auto-renewal",
+                    "/api/v1/organizations/*/apps/*/auto-renewal").hasAuthority("SCOPE_invoices:pay")
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/organizations/*/invoices/*/checkout", "/api/v1/organizations/*/invoices/*/pay-card",
+                    "/api/v1/organizations/*/invoices/*/checkout-modal", "/api/v1/organizations/*/invoices/*/auto-renewal",
+                    "/api/v1/organizations/*/payments/*/confirm", "/api/v1/organizations/*/payments/*/3ds", "/api/v1/organizations/*/apps/*/auto-renewal/cancel",
                     "/api/v1/organizations/*/apps/*/first-payment-invoice")
                     .hasAuthority("SCOPE_invoices:pay")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/organizations/*/invoices", "/api/v1/organizations/*/invoices/*")
@@ -267,6 +273,11 @@ class SecurityConfig {
             allowCredentials = origins.none { it.trim() == "*" } // the shared-session cookie travels cross-origin; never together with a wildcard
             maxAge = 600
         }
-        return UrlBasedCorsConfigurationSource().apply { registerCorsConfiguration("/api/**", config) }
+        // El banco envía este formulario desde su propio dominio. Sin credenciales, y la respuesta solo la lee el portal.
+        val bankReturn = CorsConfiguration().apply { allowedOrigins = listOf("*"); allowedMethods = listOf("POST"); allowCredentials = false }
+        return UrlBasedCorsConfigurationSource().apply {
+            registerCorsConfiguration("/api/v1/payments/nuvei/3ds-return", bankReturn)
+            registerCorsConfiguration("/api/**", config)
+        }
     }
 }
