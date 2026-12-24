@@ -179,6 +179,28 @@ class PaymentRefundAndReconciliationTest {
         assertEquals(1000L, s.refund(cmd(p, key = "key-bbbbbbbb"), admin, null).amountMinor)
     }
 
+    @Test fun `a reversal done at the provider is recorded once and only after the provider confirms it`() = runTest {
+        val p = paid(); var confirmed = false
+        val gw = FakeRefundGateway { ProviderRefundResult(if (confirmed) RefundOutcome.SUCCEEDED else RefundOutcome.PENDING, "pi_1", null) }
+        val s = service(p, gw)
+        assertEquals(false, s.register(p.id, "pi_1", admin)) // el proveedor no lo confirma
+        confirmed = true
+        assertEquals(false, s.register(p.id, "pi_otra", admin)) // otra transacción (cobro duplicado)
+        assertTrue(refs.rows.isEmpty())
+        assertEquals(true, s.register(p.id, "pi_1", admin)); assertEquals(true, s.register(p.id, "pi_1", admin))
+        assertEquals(RefundStatus.SUCCEEDED to 1000L, refs.rows.values.single().let { it.status to it.amountMinor })
+        assertEquals(0, gw.calls) // nunca se pide otro reembolso
+    }
+
+    @Test fun `a reversal closes the refund that was waiting instead of creating another`() = runTest {
+        val p = paid(); var outcome = RefundOutcome.PENDING
+        val s = service(p, FakeRefundGateway { ProviderRefundResult(outcome, "re_1", null) })
+        s.refund(cmd(p), admin, null)
+        outcome = RefundOutcome.SUCCEEDED
+        assertEquals(true, s.register(p.id, "pi_1", admin))
+        assertEquals(RefundStatus.SUCCEEDED, refs.rows.values.single().status)
+    }
+
     // ---- conciliación ----
     private class Applier : ApplyProviderEvent {
         val events = mutableListOf<ProviderEvent>()

@@ -80,10 +80,12 @@ class PaymentProvidersTest {
         assertEquals("RB-1", r.event.providerReference)
     }
 
-    @Test fun `nuvei rejected and expired are soft outcomes, refunds and pending are ignored`() {
+    @Test fun `nuvei rejected and expired are soft outcomes, reversals are reported and pending is ignored`() {
         assertEquals(WebhookOutcome.DECLINED, (nuvei.parse(webhook(status = 4, detail = 9)) as WebhookParse.Verified).event.outcome)
         assertEquals(WebhookOutcome.EXPIRED, (nuvei.parse(webhook(status = 5, detail = 14)) as WebhookParse.Verified).event.outcome)
-        assertEquals(WebhookParse.Ignored, nuvei.parse(webhook(status = 2, detail = 7)))
+        assertEquals(WebhookOutcome.REVERSED, (nuvei.parse(webhook(status = 2, detail = 7)) as WebhookParse.Verified).event.outcome)
+        assertEquals(WebhookOutcome.REVERSED, (nuvei.parse(webhook(status = 2, detail = 29)) as WebhookParse.Verified).event.outcome)
+        assertEquals(WebhookParse.Ignored, nuvei.parse(webhook(status = 1, detail = 34)))
         assertEquals(WebhookParse.Ignored, nuvei.parse(webhook(status = 0, detail = 0)))
         assertEquals(WebhookParse.Ignored, nuvei.parse(webhook(status = 1, detail = 2)))
     }

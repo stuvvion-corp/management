@@ -17,7 +17,8 @@ import org.stuvvion.management.payments.domain.service.MinorUnits
 /**
  * Webhook de Nuvei Ecuador (Paymentez): POST JSON. Se autentica con `transaction.stoken`.
  * Pagado = status 1 + status_detail 3 (única validación de aprobado según Nuvei). status 4 = rechazado (el cliente puede reintentar en el enlace),
- * status 5 = expirado. Reembolsos (status_detail 7/34), pendientes y el resto se ignoran.
+ * status 5 = expirado. status_detail 7 (reembolso) o 29 (anulada) = dinero devuelto; se confirma consultando a Nuvei antes de registrarlo.
+ * El reembolso parcial (34), los pendientes y el resto se ignoran.
  */
 class NuveiWebhookParser(private val appCode: String, private val appKey: String) : WebhookParser {
     override val provider = PaymentProvider.NUVEI
@@ -35,6 +36,7 @@ class NuveiWebhookParser(private val appCode: String, private val appKey: String
         val status = tx.str("status")?.toIntOrNull() ?: return WebhookParse.Ignored
         val detail = tx.str("status_detail")?.toIntOrNull()
         val outcome = when {
+            detail == 7 || detail == 29 -> WebhookOutcome.REVERSED
             status == 1 && detail == 3 -> WebhookOutcome.SUCCEEDED
             status == 4 -> WebhookOutcome.DECLINED
             status == 5 -> WebhookOutcome.EXPIRED
