@@ -11,6 +11,7 @@ import org.springframework.web.server.ServerWebInputException
 import org.stuvvion.management.shared.domain.exception.ConflictException
 import org.stuvvion.management.shared.domain.exception.ForbiddenOperationException
 import org.stuvvion.management.shared.domain.exception.InvalidInputException
+import org.stuvvion.management.shared.domain.exception.PaymentNotSentException
 import org.stuvvion.management.shared.domain.exception.PaymentProviderException
 import org.stuvvion.management.shared.domain.exception.NotFoundException
 
@@ -26,6 +27,10 @@ class ApiExceptionHandler {
 
     @ExceptionHandler(ForbiddenOperationException::class)
     fun forbidden(e: ForbiddenOperationException) = problem(HttpStatus.FORBIDDEN, e.message)
+
+    /** 503 = no salió y se puede repetir; el 502 de abajo no dice si se cobró. */
+    @ExceptionHandler(PaymentNotSentException::class)
+    fun paymentNotSent(e: PaymentNotSentException) = problem(HttpStatus.SERVICE_UNAVAILABLE, "payment not sent; nothing was charged")
 
     @ExceptionHandler(PaymentProviderException::class)
     fun paymentProvider(e: PaymentProviderException) = problem(HttpStatus.BAD_GATEWAY, "payment provider unavailable")

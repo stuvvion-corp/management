@@ -32,7 +32,12 @@ class NuveiEmbeddedCheckoutGateway(private val web: NuveiHttp, private val confi
         "locale" to JsonPrimitive("es"),
         "order" to JsonObject(NuveiOrder.of(payment, config.vatPercent) + ("installments_type" to JsonPrimitive(0))),
         "user" to JsonObject(mapOf("id" to JsonPrimitive(userId), "email" to JsonPrimitive(email.take(250)))),
+        "conf" to JsonObject(mapOf("theme" to JsonObject(theme()))),
     )).toString()
+
+    private fun theme() = listOfNotNull(
+        config.logoUrl?.let { "logo" to JsonPrimitive(it) }, "primary_color" to JsonPrimitive("#18181b"), "secondary_color" to JsonPrimitive("#545454"),
+    ).toMap()
 
     override suspend fun fetchTransaction(payment: Payment, transactionId: String): ProviderPaymentStatus {
         val reply = web.get(config.cardsBaseUrl.trimEnd('/') + "/v2/transaction/" + URLEncoder.encode(transactionId, Charsets.UTF_8) + "/")

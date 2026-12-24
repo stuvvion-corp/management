@@ -97,6 +97,7 @@ class PaymentsWiringConfig {
         @Value("\${management.payments.nuvei.cards-base-url:https://ccapi-stg.paymentez.com}") nuveiCardsUrl: String,
         @Value("\${management.payments.nuvei.vat-percent:15}") nuveiVat: java.math.BigDecimal,
         @Value("\${management.payments.nuvei.fallback-email:}") nuveiFallbackEmail: String,
+        @Value("\${management.tenantauth.portal-url:}") portalUrl: String,
     ): PaymentProviders {
         val gateways = mutableListOf<CheckoutGateway>()
         val parsers = mutableListOf<WebhookParser>()
@@ -117,7 +118,8 @@ class PaymentsWiringConfig {
             }
             if (nuveiEnabled) {
                 check(nuveiAppCode.isNotBlank() && nuveiAppKey.isNotBlank()) { "nuvei app-code and app-key are required" }
-                val cfg = NuveiConfig(nuveiAppCode, nuveiAppKey, nuveiLtpUrl, nuveiCardsUrl, nuveiVat, nuveiFallbackEmail.ifBlank { null })
+                val cfg = NuveiConfig(nuveiAppCode, nuveiAppKey, nuveiLtpUrl, nuveiCardsUrl, nuveiVat, nuveiFallbackEmail.ifBlank { null },
+                    portalUrl.takeIf { it.startsWith("https://") }?.let { it.trimEnd('/') + "/brand/stuvvion_logo.svg" })
                 // Reactor Netty reenvía por su cuenta una petición si se corta la conexión: con un cobro eso podría duplicarlo.
                 val connector = ReactorClientHttpConnector(HttpClient.create().disableRetry(true))
                 val http = NuveiHttp(WebClient.builder().clientConnector(connector).build(), cfg, clock)
