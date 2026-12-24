@@ -25,9 +25,40 @@ payments: PENDING → SUCCEEDED | EXPIRED  → avisa a integraciones (instalaci�
 
 ## Pago con tarjeta: un intento a la vez
 Paymentez no tiene clave de idempotencia, así que repetir un `debit` es cobrar otra vez. Antes de llamar se guarda `card_attempt_at` (V37) y, mientras el intento no tenga resultado, otro pago con tarjeta o por enlace del mismo concepto responde 409.
-- **Se libera** si el proveedor lo rechaza, si no hubo conexión (la petición no salió) o si pide un reto 3DS, que aquí no se puede completar. En ese último caso conviene ofrecer el enlace de pago (`…/checkout`), donde el reto lo muestra Nuvei.
-- **Se mantiene** ante un timeout, un corte o un 5xx (el cobro pudo hacerse) y mientras esté en revisión. Lo resuelven el webhook o la conciliación; sin noticias se libera a las 48 h, el plazo en que Nuvei reintenta sus avisos.
+- **Se libera** si el proveedor lo rechaza o si no hubo conexión (la petición no salió).
+- **Se mantiene** ante un timeout, un corte o un 5xx (el cobro pudo hacerse) y mientras esté en revisión o esperando el 3DS. Lo resuelven el webhook o la conciliación; sin noticias se libera a las 48 h, el plazo en que Nuvei reintenta sus avisos.
 - Dos transacciones aprobadas para el mismo cobro se auditan como `payment.duplicate_success` (FAILURE): hay que devolver una.
+
+## Cobro con tarjeta de Nuvei: qué se usa en cada caso
+Nuvei no permite pedir la tarjeta en un formulario propio sin certificación **PCI DSS**. La tarjeta se escribe siempre en un formulario suyo, dentro del portal.
+
+| Caso | Formulario | Quién hace el 3DS | Se guarda la tarjeta |
+|---|---|---|---|
+| Pago único | Checkout (ventana) | Nuvei, con OTP si el banco lo pide | No |
+| Primera cuota de una suscripción | Tokenización alojada + débito con token | Management y el portal | Sí, para renovar |
+| Renovaciones | Ninguno (el cliente no está) | No aplica | Ya guardada |
+| Formulario propio (`pay-card`) | **En pausa**: 409 hasta activar `NUVEI_PCI_DIRECT_CARD_ENABLED` con la certificación | | |
+
+**Pago único.** `POST …/invoices/{id}/checkout-modal` crea la orden y devuelve la `reference` que abre la ventana. Al terminar, `POST …/payments/{id}/confirm` consulta la transacción a Nuvei: lo que diga el navegador nunca basta. Si el cliente cierra la página, liquida el webhook.
+
+**Suscripción.**
+1. `GET …/invoices/{id}/auto-renewal` dice qué se aceptaría (importe y período), o 404 si esa factura no se renueva sola.
+2. El portal muestra el formulario de Nuvei y la aceptación expresa. `POST` a la misma ruta guarda esa aceptación (importe, período, versión del texto, quién, cuándo y desde qué IP) y cobra la primera cuota **con 3DS**.
+3. Si responde `AUTHENTICATION_REQUIRED`, el portal muestra `threeDs.html` y continúa con `POST …/payments/{id}/3ds`: `METHOD` a los 5 s, `CHALLENGE` con el `cres` del banco. El HTML del banco se pinta en `GET /api/v1/payments/nuvei/3ds-frame` (dominio de la API) para que no alcance la sesión del portal.
+4. Al aprobarse queda `ACTIVE`. El token se guarda cifrado (AES-GCM) y se borra al desactivarla.
+
+**Renovación** (`AutoRenewalScheduler`, cada 15 min):
+- Avisa por correo `BILLING_RENEWAL_NOTICE_BEFORE` antes (3 días).
+- Al vencer el período emite la factura, la cobra y extiende la suscripción.
+- Si la rechazan, reintenta a los 1, 2 y 3 días; después queda `FAILED` y se avisa al cliente.
+- Nunca cobra más de lo aceptado: si cambia el plan o el precio queda `FAILED` (`consent_required`) hasta que el cliente acepte de nuevo.
+- Con un cobro de resultado desconocido no vuelve a cobrar; a los 7 días queda `FAILED` (`unresolved_charge`) para revisarlo a mano.
+- Una renovación fallida **no suspende** la suscripción, y desactivar la renovación **no cancela** el plan.
+- Solo hay períodos `MONTH` y `YEAR` en el catálogo de planes; 3 y 6 meses exigen añadirlos ahí.
+
+**OTP:** no se implementa en este flujo. Una tarjeta que lo pida se rechaza y el cliente puede usar el pago único, donde Nuvei sí lo resuelve.
+
+**`[VERIFICAR]` con Nuvei:** nada de esto se ha probado contra Nuvei real, solo con un simulador que sigue su documentación. Falta confirmar que la cuenta tiene 3DS y cobros recurrentes con token (sin CVC ni 3DS) habilitados.
 
 ## Configuración (variables de entorno; secretos nunca en el repositorio)
 | Variable | Uso |
@@ -40,6 +71,9 @@ Paymentez no tiene clave de idempotencia, así que repetir un `debit` es cobrar 
 | `NUVEI_ENABLED`, `NUVEI_APP_CODE`, `NUVEI_APP_KEY` | Nuvei Ecuador = **Paymentez**: credenciales SERVER (application code y app key) |
 | `NUVEI_LINK_TO_PAY_BASE_URL`, `NUVEI_CARDS_BASE_URL` | Hosts de Link to Pay (`noccapi-*`) y de reembolsos de tarjeta (`ccapi-*`); por defecto staging |
 | `NUVEI_JS_ENV`, `NUVEI_CLIENT_APP_CODE`, `NUVEI_CLIENT_APP_KEY` | SDK JS del navegador: `prod` en producción y credenciales CLIENT. Sin ellas no hay pago con tarjeta, solo enlace |
+| `NUVEI_PCI_DIRECT_CARD_ENABLED` | `false`. Solo `true` con la certificación PCI DSS: reactiva el formulario propio |
+| `NUVEI_REVERSAL_CUTOFFS` | Cierres diarios de los adquirentes, hora de Guayaquil (`17:00,17:50`) |
+| `BILLING_RENEWAL_NOTICE_BEFORE` | Antelación del aviso de renovación (`P3D`) |
 | `NUVEI_VAT_PERCENT` | IVA % (15). El importe cobrado se asume con IVA incluido; se envía `vat`/`taxable_amount` a Nuvei |
 | `NUVEI_FALLBACK_EMAIL` | Correo del pagador si la solicitud no trae uno (Link to Pay lo exige) |
 
@@ -77,6 +111,7 @@ Paymentez no tiene clave de idempotencia, así que repetir un `debit` es cobrar 
 ## Comprobante al cliente y reembolsos (Nuvei Ecuador)
 - **Comprobante:** tras un pago aprobado se envía al correo del pagador (el de la solicitud de cobro) un correo de marca con descripción, importe, fecha, **ID de transacción** y **código de autorización** (requisito de Nuvei). El `authorization_code` llega en el webhook y se guarda en `payments.payment` (V31). Un fallo de correo no rechaza el webhook: el planificador de reintentos lo reenvía (`receipt_sent_at` garantiza un solo envío).
 - **Ventana de reembolso:** `PAYMENTS_REFUND_WINDOW` (por defecto y máximo **48 h** desde el pago): es el plazo para anular la factura ante el SRI. Pasado el plazo la solicitud se rechaza (sin gastar la aprobación) y debe resolverse con anulación de factura / nota de crédito.
+- **Reverso por API solo antes del cierre del adquirente:** Medianet 17:00 y DataFast 17:50 (Guayaquil). Un pago posterior al cierre se puede reversar hasta el cierre del día siguiente. Nuvei no dice qué adquirente procesó cada pago, así que manda el cierre más temprano. Pasado el cierre el reembolso queda `MANUAL_REQUIRED`: se pide al banco y se confirma con `confirm-manual`.
 - **Reembolso sin idempotencia:** Paymentez no tiene clave de idempotencia. Solo se reembolsa el **total**; antes y después del `POST /v2/transaction/refund/` se consulta `GET /v2/transaction/{id}` (`status_detail 7` = reembolsada): ya reembolsada → éxito sin repetir la llamada; resultado desconocido (5xx/timeout) → `PENDING` con el id de transacción y el conciliador lo resuelve (reembolsada → `SUCCEEDED`; sigue aprobada pasados los minutos de `reconcile-after` → `FAILED refund_not_applied` para solicitar otro). Los parciales se rechazan (`partial_refund_not_supported`).
 
 ## Factura electrónica (SRI) de cada cobro
@@ -111,7 +146,7 @@ Apagada por defecto (`BILLING_EINVOICING_ENABLED=false`). Encendida:
 - No es conciliación contra extractos bancarios/liquidaciones: eso sigue pendiente.
 
 ## Pendiente
-Conciliación contra extractos de liquidación del proveedor, suscripciones recurrentes automáticas del proveedor, pruebas end-to-end en sandbox. Los reembolsos y la conciliación Stripe **no se han ejecutado contra Stripe** (sin sandbox disponible).
+Conciliación contra extractos de liquidación del proveedor, pruebas end-to-end en sandbox. Los reembolsos y la conciliación Stripe **no se han ejecutado contra Stripe** (sin sandbox disponible).
 
 
 ## Conciliación contra el extracto de liquidación (V21)

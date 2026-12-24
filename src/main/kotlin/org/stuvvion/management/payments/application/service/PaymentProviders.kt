@@ -14,4 +14,5 @@ data class PaymentProviders(
     val status: List<PaymentStatusGateway>,
     val defaultProvider: PaymentProvider?,
     val cardCharge: List<org.stuvvion.management.payments.application.port.output.CardChargeGateway> = emptyList(),
+    val embedded: List<org.stuvvion.management.payments.application.port.output.EmbeddedCheckoutGateway> = emptyList(),
 )

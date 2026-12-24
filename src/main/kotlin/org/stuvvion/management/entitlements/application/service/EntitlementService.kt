@@ -133,6 +133,18 @@ class EntitlementService(
         return mutate(organizationId, subscriptionId, expectedVersion, actor, correlationId, now) { it.reactivated(actor.id, now) }
     }
 
+    override suspend fun renew(
+        organizationId: UUID,
+        subscriptionId: UUID,
+        unit: PeriodUnit,
+        expectedVersion: Long,
+        actor: Actor,
+        correlationId: String?,
+    ): Subscription {
+        val now = now()
+        return mutate(organizationId, subscriptionId, expectedVersion, actor, correlationId, now) { it.renewed(unit, now) }
+    }
+
     override suspend fun activate(
         organizationId: UUID,
         subscriptionId: UUID,

@@ -1,13 +1,14 @@
 package org.stuvvion.management.payments.adapter.output.nuvei
 
-import java.math.BigDecimal
-import java.math.RoundingMode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.stuvvion.management.payments.api.model.ThreeDsAction
+import org.stuvvion.management.payments.api.model.ThreeDsBrowser
+import org.stuvvion.management.payments.api.model.ThreeDsStep
 import org.stuvvion.management.payments.application.port.output.CardChargeGateway
 import org.stuvvion.management.payments.application.result.CardChargeResult
 import org.stuvvion.management.payments.domain.model.Payment
@@ -19,31 +20,54 @@ import org.stuvvion.management.shared.domain.exception.PaymentProviderException
 /**
  * Nuvei Ecuador (Paymentez) API directa: POST {cardsBaseUrl}/v2/transaction/debit/ con el token de tarjeta del SDK JS.
  * Aprobado = transaction.status "success" + status_detail 3. Rechazo = status "failure". Revisión (1) = pendiente:
- * el resultado final llega por el webhook (mismo `dev_reference` = id del cobro). El reto 3DS interactivo (35/36, verify) aún no está soportado:
- * no se puede completar aquí, así que el cliente debe reintentar o pagar con Link to Pay, donde Nuvei muestra el reto.
+ * el resultado final llega por el webhook (mismo `dev_reference` = id del cobro).
+ * Con [ThreeDsBrowser] pide 3DS: 35 = reconocer el navegador, 36 = reto del banco; ambos siguen con `/v2/transaction/verify`. Sin él, o si el banco pide
+ * OTP (31, no soportado), el cobro no se puede completar aquí y el cliente debe pagar con el modal de Nuvei, que resuelve los dos.
  */
 class NuveiCardChargeGateway(private val web: NuveiHttp, private val config: NuveiConfig) : CardChargeGateway {
     override val provider = PaymentProvider.NUVEI
 
-    override suspend fun charge(payment: Payment, cardToken: String, userId: String, payerEmail: String): CardChargeResult {
-        val reply = web.post(config.cardsBaseUrl.trimEnd('/') + "/v2/transaction/debit/", buildBody(payment, cardToken, userId, payerEmail))
+    override suspend fun charge(payment: Payment, cardToken: String, userId: String, payerEmail: String, threeDs: ThreeDsBrowser?): CardChargeResult {
+        val reply = web.post(config.cardsBaseUrl.trimEnd('/') + "/v2/transaction/debit/", buildBody(payment, cardToken, userId, payerEmail, threeDs))
         return parse(reply.status, reply.body)
     }
 
-    internal fun buildBody(payment: Payment, cardToken: String, userId: String, email: String): String {
-        val total = BigDecimal(MinorUnits.toDecimal(payment.amountMinor, payment.currency))
-        val taxable = total.divide(BigDecimal.ONE + config.vatPercent.movePointLeft(2), 2, RoundingMode.HALF_UP)
-        val vat = total.subtract(taxable)
-        return JsonObject(mapOf(
-            "user" to JsonObject(mapOf("id" to JsonPrimitive(userId), "email" to JsonPrimitive(email.take(250)))),
-            "order" to JsonObject(mapOf(
-                "amount" to JsonPrimitive(total.toDouble()), "description" to JsonPrimitive(payment.description.take(250).ifBlank { "STUVVION" }),
-                "dev_reference" to JsonPrimitive(payment.id.toString()), "vat" to JsonPrimitive(vat.toDouble()),
-                "taxable_amount" to JsonPrimitive(taxable.toDouble()), "tax_percentage" to JsonPrimitive(config.vatPercent.toDouble()),
-            )),
-            "card" to JsonObject(mapOf("token" to JsonPrimitive(cardToken))),
-        )).toString()
+    override suspend fun continueAuthentication(payment: Payment, userId: String, step: ThreeDsStep, cres: String?): CardChargeResult {
+        val tx = payment.cardAttemptReference ?: throw PaymentProviderException("no_provider_transaction")
+        val reply = web.post(config.cardsBaseUrl.trimEnd('/') + "/v2/transaction/verify", buildVerifyBody(tx, userId, step, cres))
+        // Un error sin transacción no dice si el cobro se aprobó (p. ej. ya se había verificado): lo resuelve la conciliación.
+        if (reply.status in 400..499) throw PaymentProviderException("nuvei_http_${reply.status}")
+        return parse(reply.status, reply.body)
     }
+
+    internal fun buildVerifyBody(transactionId: String, userId: String, step: ThreeDsStep, cres: String?): String = JsonObject(mapOf(
+        "user" to JsonObject(mapOf("id" to JsonPrimitive(userId))),
+        "transaction" to JsonObject(mapOf("id" to JsonPrimitive(transactionId))),
+        "type" to JsonPrimitive(if (step == ThreeDsStep.METHOD) "AUTHENTICATION_CONTINUE" else "BY_CRES"),
+        "value" to JsonPrimitive(cres.orEmpty()), "more_info" to JsonPrimitive(true),
+    )).toString()
+
+    internal fun buildBody(payment: Payment, cardToken: String, userId: String, email: String, threeDs: ThreeDsBrowser? = null): String {
+        val base = mapOf(
+            "user" to JsonObject(mapOf("id" to JsonPrimitive(userId), "email" to JsonPrimitive(email.take(250)))),
+            "order" to JsonObject(NuveiOrder.of(payment, config.vatPercent)),
+            "card" to JsonObject(mapOf("token" to JsonPrimitive(cardToken))),
+        )
+        return JsonObject(if (threeDs == null) base else base + ("extra_params" to extraParams(threeDs))).toString()
+    }
+
+    private fun extraParams(b: ThreeDsBrowser) = JsonObject(mapOf(
+        // process_anyway=false: si la autenticación falla no se cobra.
+        "threeDS2_data" to JsonObject(mapOf(
+            "term_url" to JsonPrimitive(b.termUrl), "device_type" to JsonPrimitive("browser"), "process_anyway" to JsonPrimitive(false),
+        )),
+        "browser_info" to JsonObject(mapOf(
+            "ip" to JsonPrimitive(b.ip.orEmpty()), "language" to JsonPrimitive(b.language), "java_enabled" to JsonPrimitive(b.javaEnabled),
+            "js_enabled" to JsonPrimitive(true), "color_depth" to JsonPrimitive(b.colorDepth), "screen_height" to JsonPrimitive(b.screenHeight),
+            "screen_width" to JsonPrimitive(b.screenWidth), "timezone_offset" to JsonPrimitive(b.timezoneOffset),
+            "user_agent" to JsonPrimitive(b.userAgent), "accept_header" to JsonPrimitive(b.acceptHeader),
+        )),
+    ))
 
     internal fun parse(httpStatus: Int, body: String): CardChargeResult {
         val root = try { Json.parseToJsonElement(body).jsonObject } catch (_: Exception) { null }
@@ -60,12 +84,22 @@ class NuveiCardChargeGateway(private val web: NuveiHttp, private val config: Nuv
         return when {
             status == "success" && detail == 3 -> CardChargeResult(WebhookOutcome.SUCCEEDED, id, tx.str("authorization_code")?.take(64), amount, null)
             status == "failure" || status == "cancelled" -> CardChargeResult(WebhookOutcome.DECLINED, id, null, null, tx.str("message")?.take(200) ?: "declined")
-            else -> CardChargeResult(null, id, null, null, if (detail in CHALLENGE) "3ds_challenge_required" else "pending",
-                awaitingResult = detail !in CHALLENGE)
+            detail == METHOD || detail == CHALLENGE -> {
+                val action = if (id == null) null else action(root, detail)
+                CardChargeResult(null, id, null, null, "3ds_challenge_required", threeDs = action)
+            }
+            detail == OTP -> CardChargeResult(null, id, null, null, "otp_required")
+            else -> CardChargeResult(null, id, null, null, "pending", awaitingResult = true)
         }
     }
 
-    private companion object { val CHALLENGE = setOf(35, 36) }
+    private fun action(root: JsonObject, detail: Int): ThreeDsAction? {
+        val browser = (root["3ds"] as? JsonObject)?.get("browser_response") as? JsonObject ?: return null
+        return if (detail == METHOD) browser.str("hidden_iframe")?.let { ThreeDsAction(ThreeDsStep.METHOD, it) }
+        else browser.str("challenge_request")?.let { ThreeDsAction(ThreeDsStep.CHALLENGE, it) }
+    }
+
+    private companion object { const val OTP = 31; const val METHOD = 35; const val CHALLENGE = 36 }
 
     private fun JsonObject.str(k: String): String? = this[k]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }?.takeIf { it.isNotBlank() }
 }

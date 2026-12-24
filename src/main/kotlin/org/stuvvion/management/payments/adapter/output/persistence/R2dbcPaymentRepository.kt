@@ -14,6 +14,7 @@ import org.springframework.r2dbc.core.awaitOneOrNull
 import org.springframework.r2dbc.core.awaitRowsUpdated
 import org.springframework.r2dbc.core.flow
 import org.stuvvion.management.payments.api.model.PaymentPurpose
+import org.stuvvion.management.payments.api.model.ThreeDsStep
 import org.stuvvion.management.payments.application.port.output.PaymentRepository
 import org.stuvvion.management.payments.domain.model.Payment
 import org.stuvvion.management.payments.domain.model.PaymentProvider
@@ -71,6 +72,7 @@ class R2dbcPaymentRepository(private val db: DatabaseClient) : PaymentRepository
         spec = payment.payerEmail?.let { spec.bind("pem", it) } ?: spec.bindNull("pem", String::class.java)
         spec = payment.cardAttemptAt?.let { spec.bind("caat", it.atOffset(ZoneOffset.UTC)) } ?: spec.bindNull("caat", OffsetDateTime::class.java)
         spec = payment.cardAttemptReference?.let { spec.bind("caref", it) } ?: spec.bindNull("caref", String::class.java)
+        spec = payment.cardAuthentication?.let { spec.bind("cauth", it.name) } ?: spec.bindNull("cauth", String::class.java)
         return spec.map { row, _ -> row.toPayment() }.awaitOneOrNull()
     }
 
@@ -133,17 +135,18 @@ class R2dbcPaymentRepository(private val db: DatabaseClient) : PaymentRepository
         receiptSentAt = get("receipt_sent_at", OffsetDateTime::class.java)?.toInstant(),
         cardAttemptAt = get("card_attempt_at", OffsetDateTime::class.java)?.toInstant(),
         cardAttemptReference = get("card_attempt_reference", String::class.java),
+        cardAuthentication = get("card_authentication", String::class.java)?.let(ThreeDsStep::valueOf),
     )
 
     private companion object {
         const val COLUMNS = "id, provider, purpose, reference_id, organization_id, amount_minor, currency, description, status, provider_session_id, " +
             "provider_reference, checkout_url, created_at, updated_at, settled_at, notified_at, version, payer_email, authorization_code, receipt_sent_at, " +
-            "card_attempt_at, card_attempt_reference"
+            "card_attempt_at, card_attempt_reference, card_authentication"
         const val SELECT = "SELECT $COLUMNS FROM payments.payment"
         const val INSERT = "INSERT INTO payments.payment (id, provider, purpose, reference_id, organization_id, amount_minor, currency, description, status, " +
             "created_at, updated_at, version, payer_email) VALUES (:id, :provider, :purpose, :ref, :org, :amount, :cur, :descr, :status, :cat, :cat, 0, :pem)"
         const val UPDATE = "UPDATE payments.payment SET status = :status, provider_session_id = :sid, provider_reference = :pref, checkout_url = :url, " +
             "payer_email = COALESCE(payer_email, :pem), authorization_code = COALESCE(:acode, authorization_code), settled_at = :sat, " +
-            "card_attempt_at = :caat, card_attempt_reference = :caref, updated_at = :uat, version = version + 1 WHERE id = :id AND version = :expected RETURNING $COLUMNS"
+            "card_attempt_at = :caat, card_attempt_reference = :caref, card_authentication = :cauth, updated_at = :uat, version = version + 1 WHERE id = :id AND version = :expected RETURNING $COLUMNS"
     }
 }

@@ -38,6 +38,16 @@ class SubscriptionTest {
     }
 
     @Test
+    fun `renews from the end of the period, applies the scheduled plan and catches up when it is late`() {
+        val end = PeriodUnit.MONTH.after(now); val plan = UUID.randomUUID()
+        val renewed = sub().planChangeScheduled(plan, "owner", now).subscription.renewed(PeriodUnit.MONTH, end.plusSeconds(60)).subscription
+        assertEquals(end, renewed.periodStart); assertEquals(Instant.parse("2026-03-01T00:00:00Z"), renewed.periodEnd)
+        assertEquals(plan, renewed.planVersionId); assertEquals(null, renewed.pendingPlanVersionId)
+        assertEquals(Instant.parse("2026-07-01T00:00:00Z"), sub().renewed(PeriodUnit.MONTH, Instant.parse("2026-06-15T00:00:00Z")).subscription.periodEnd)
+        assertThrows(ConflictException::class.java) { sub().suspended("unpaid", "admin", now).subscription.renewed(PeriodUnit.MONTH, end) }
+    }
+
+    @Test
     fun `a trial still wins over awaitPayment`() {
         assertEquals(SubscriptionStatus.TRIAL, Subscription.start(UUID.randomUUID(), UUID.randomUUID(), "cms", UUID.randomUUID(), PeriodUnit.MONTH, 7, "owner", now, awaitPayment = true).status)
     }

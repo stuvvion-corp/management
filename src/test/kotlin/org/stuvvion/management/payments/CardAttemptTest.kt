@@ -14,8 +14,12 @@ import org.junit.jupiter.api.Test
 import org.stuvvion.management.payments.api.model.CardPaymentRequest
 import org.stuvvion.management.payments.api.model.CheckoutRequest
 import org.stuvvion.management.payments.api.model.PaymentPurpose
+import org.stuvvion.management.payments.api.model.ThreeDsAction
+import org.stuvvion.management.payments.api.model.ThreeDsBrowser
+import org.stuvvion.management.payments.api.model.ThreeDsStep
 import org.stuvvion.management.payments.application.port.output.CardChargeGateway
 import org.stuvvion.management.payments.application.port.output.CheckoutGateway
+import org.stuvvion.management.payments.application.port.output.EmbeddedCheckoutGateway
 import org.stuvvion.management.payments.application.port.output.PaymentRepository
 import org.stuvvion.management.payments.application.query.ListPaymentsQuery
 import org.stuvvion.management.payments.application.result.CardChargeResult
@@ -26,8 +30,11 @@ import org.stuvvion.management.payments.domain.model.Payment
 import org.stuvvion.management.payments.domain.model.PaymentProvider
 import org.stuvvion.management.payments.domain.model.PaymentStatus
 import org.stuvvion.management.payments.domain.model.ProviderEvent
+import org.stuvvion.management.payments.domain.model.ProviderPaymentStatus
 import org.stuvvion.management.payments.domain.model.WebhookOutcome
 import org.stuvvion.management.shared.domain.exception.ConflictException
+import org.stuvvion.management.shared.domain.exception.InvalidInputException
+import org.stuvvion.management.shared.domain.exception.NotFoundException
 import org.stuvvion.management.shared.domain.exception.PaymentNotSentException
 import org.stuvvion.management.shared.domain.exception.PaymentProviderException
 import org.stuvvion.management.support.PassThroughTx
@@ -61,7 +68,8 @@ class CardAttemptTest {
     private class Card(var reply: () -> CardChargeResult) : CardChargeGateway {
         override val provider = PaymentProvider.NUVEI
         var calls = 0
-        override suspend fun charge(payment: Payment, cardToken: String, userId: String, payerEmail: String): CardChargeResult { calls++; return reply() }
+        override suspend fun charge(payment: Payment, cardToken: String, userId: String, payerEmail: String, threeDs: ThreeDsBrowser?): CardChargeResult { calls++; return reply() }
+        override suspend fun continueAuthentication(payment: Payment, userId: String, step: ThreeDsStep, cres: String?): CardChargeResult { calls++; return reply() }
     }
 
     private object Link : CheckoutGateway {
@@ -75,8 +83,16 @@ class CardAttemptTest {
     private val declined = CardChargeResult(WebhookOutcome.DECLINED, "RB-1", null, null, "declined")
     private val review = CardChargeResult(null, "RB-1", null, null, "pending", awaitingResult = true)
     private val card = Card { approved }
+    private val modal = object : EmbeddedCheckoutGateway {
+        override val provider = PaymentProvider.NUVEI
+        override val environment = "stg"
+        var found: ProviderPaymentStatus = ProviderPaymentStatus.Open
+        override suspend fun createReference(payment: Payment, userId: String, payerEmail: String) = "ref-1"
+        override suspend fun fetchTransaction(payment: Payment, transactionId: String) = found
+    }
+    private fun waiting(step: ThreeDsStep) = CardChargeResult(null, "RB-1", null, null, "3ds_challenge_required", threeDs = ThreeDsAction(step, "<form/>"))
     private val service = PaymentService(repo, listOf(Link), emptyList(), emptyList(), PaymentProvider.NUVEI, ReturnUrls("https://a/ok", "https://a/no"),
-        Duration.ofHours(1), audit, PassThroughTx, clock, null, listOf(card))
+        Duration.ofHours(1), audit, PassThroughTx, clock, null, listOf(card), null, listOf(modal))
     private val org = UUID.randomUUID(); private val ref = UUID.randomUUID()
 
     private suspend fun pay() = service.startCardPayment(CardPaymentRequest(PaymentPurpose.INVOICE, ref, org, 1500, "USD", "Invoice", "a@b.com", "tok", "user-1"))
@@ -113,7 +129,7 @@ class CardAttemptTest {
     @Test fun `declined, unsent and 3DS attempts can be retried right away or paid with the link`() = runTest {
         card.reply = { declined }; assertEquals("DECLINED", pay().status)
         card.reply = { throw PaymentNotSentException("down") }; failsWith<PaymentNotSentException> { pay() }
-        card.reply = { review.copy(awaitingResult = false, message = "3ds_challenge_required") }; assertEquals("PENDING", pay().status)
+        card.reply = { review.copy(awaitingResult = false, message = "3ds_challenge_required") }; assertEquals("DECLINED", pay().status)
         assertNotNull(link().checkoutUrl); assertEquals(3, card.calls)
     }
 
@@ -135,5 +151,47 @@ class CardAttemptTest {
         assertTrue(audit.records.none { it.action == "payment.duplicate_success" })
         webhook(WebhookOutcome.SUCCEEDED, "RB-2")
         assertEquals(1, audit.records.count { it.action == "payment.duplicate_success" })
+    }
+
+    @Test fun `3DS goes through browser recognition and challenge and only then charges`() = runTest {
+        card.reply = { waiting(ThreeDsStep.METHOD) }
+        val first = pay(); assertEquals("AUTHENTICATION_REQUIRED", first.status); assertEquals(ThreeDsStep.METHOD, first.threeDs!!.step)
+        failsWith<ConflictException> { service.continueAuthentication(org, first.paymentId, ThreeDsStep.CHALLENGE, "abc") } // paso equivocado
+        card.reply = { waiting(ThreeDsStep.CHALLENGE) }
+        assertEquals(ThreeDsStep.CHALLENGE, service.continueAuthentication(org, first.paymentId, ThreeDsStep.METHOD, null).threeDs!!.step)
+        failsWith<InvalidInputException> { service.continueAuthentication(org, first.paymentId, ThreeDsStep.CHALLENGE, "<script>") }
+        failsWith<NotFoundException> { service.continueAuthentication(UUID.randomUUID(), first.paymentId, ThreeDsStep.CHALLENGE, "abc") } // otra organización
+        card.reply = { approved }
+        assertEquals("SUCCEEDED", service.continueAuthentication(org, first.paymentId, ThreeDsStep.CHALLENGE, "abc").status)
+        assertEquals(PaymentStatus.SUCCEEDED, repo.row!!.status); assertEquals(3, card.calls)
+    }
+
+    @Test fun `an abandoned challenge does not block, an answered one without a result does`() = runTest {
+        card.reply = { waiting(ThreeDsStep.CHALLENGE) }
+        pay(); val again = pay(); assertEquals("AUTHENTICATION_REQUIRED", again.status)
+        assertEquals(false, service.hasUnresolvedCardPayment(PaymentPurpose.INVOICE, ref))
+        card.reply = { throw PaymentProviderException("nuvei_http_504") }
+        failsWith<PaymentProviderException> { service.continueAuthentication(org, again.paymentId, ThreeDsStep.CHALLENGE, "abc") }
+        assertTrue(service.hasUnresolvedCardPayment(PaymentPurpose.INVOICE, ref))
+        failsWith<ConflictException> { pay() }; failsWith<ConflictException> { openModal() }
+    }
+
+    private suspend fun openModal() = service.startEmbeddedCheckout(CheckoutRequest(PaymentPurpose.INVOICE, ref, org, 1500, "USD", "Invoice", "a@b.com"))
+
+    @Test fun `the modal settles only with what the provider confirms`() = runTest {
+        val m = openModal(); assertEquals("ref-1", m.reference); assertEquals(m.paymentId, openModal().paymentId)
+        assertEquals("PENDING", service.confirmEmbedded(org, m.paymentId, "RB-9").status)
+        modal.found = ProviderPaymentStatus.Paid("RB-9", 100, "USD") // otro importe
+        assertEquals("PENDING", service.confirmEmbedded(org, m.paymentId, "RB-9").status)
+        modal.found = ProviderPaymentStatus.Paid("RB-9", 1500, "USD", "1")
+        assertEquals("SUCCEEDED", service.confirmEmbedded(org, m.paymentId, "RB-9").status)
+        failsWith<NotFoundException> { service.confirmEmbedded(UUID.randomUUID(), m.paymentId, "RB-9") }
+        assertEquals(0, card.calls)
+    }
+
+    @Test fun `a modal decline does not release a card attempt whose answer was lost`() = runTest {
+        openModal(); card.reply = { throw PaymentProviderException("nuvei_unreachable") }; failsWith<PaymentProviderException> { pay() }
+        webhook(WebhookOutcome.DECLINED, "RB-MODAL")
+        failsWith<ConflictException> { pay() }
     }
 }

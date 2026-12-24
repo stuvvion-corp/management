@@ -74,8 +74,8 @@ class UsageBillingWiringConfig {
 
     @Bean
     fun firstPaymentService(
-        db: DatabaseClient, subscriptions: org.stuvvion.management.entitlements.api.TenantSubscriptionsApi, pricing: PlanPricingApi,
-        billing: BillingService, clock: Clock,
+        subscriptions: org.stuvvion.management.entitlements.api.TenantSubscriptionsApi, pricing: PlanPricingApi,
+        recurring: org.stuvvion.management.billing.application.service.RecurringInvoices, clock: Clock,
     ): org.stuvvion.management.billing.application.port.input.StartFirstPayment =
-        org.stuvvion.management.billing.application.service.FirstPaymentService(R2dbcBillingRepository(db), subscriptions, pricing, billing, clock)
+        org.stuvvion.management.billing.application.service.FirstPaymentService(subscriptions, pricing, recurring, clock)
 }

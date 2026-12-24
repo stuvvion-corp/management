@@ -4,6 +4,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -15,6 +16,9 @@ import org.stuvvion.management.payments.adapter.output.nuvei.NuveiConfig
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiHttp
 import org.stuvvion.management.payments.adapter.output.nuvei.NuveiPaymentStatusGateway
 import org.stuvvion.management.payments.api.model.PaymentPurpose
+import org.stuvvion.management.payments.api.model.ThreeDsAction
+import org.stuvvion.management.payments.api.model.ThreeDsBrowser
+import org.stuvvion.management.payments.api.model.ThreeDsStep
 import org.stuvvion.management.payments.domain.model.Payment
 import org.stuvvion.management.payments.domain.model.PaymentProvider
 import org.stuvvion.management.payments.domain.model.ProviderPaymentStatus
@@ -47,6 +51,32 @@ class NuveiCardChargeGatewayTest {
         assertNull(r.outcome); assertEquals("RB-4", r.providerReference); assertTrue(r.awaitingResult)
     }
 
+    @Test fun `con el titular presente pide 3DS y sin el no`() {
+        val with = gw.buildBody(payment, "tok", "u1", "a@b.com", browser)
+        assertTrue("\"term_url\":\"https://api/3ds-return\"" in with && "\"process_anyway\":false" in with && "\"browser_info\"" in with)
+        assertTrue("extra_params" !in gw.buildBody(payment, "tok", "u1", "a@b.com"))
+    }
+
+    @Test fun `reconocer el navegador y el reto devuelven lo que hay que mostrar, OTP no se puede completar`() {
+        fun reply(detail: Int, field: String) = gw.parse(200, """{"transaction":{"status":"pending","status_detail":$detail,"id":"RB-5"},"3ds":{"browser_response":{"$field":"<form>x</form>"}}}""")
+        assertEquals(ThreeDsAction(ThreeDsStep.METHOD, "<form>x</form>"), reply(35, "hidden_iframe").threeDs)
+        assertEquals(ThreeDsAction(ThreeDsStep.CHALLENGE, "<form>x</form>"), reply(36, "challenge_request").threeDs)
+        val otp = gw.parse(200, """{"transaction":{"status":"pending","status_detail":31,"id":"RB-6"}}""")
+        assertNull(otp.threeDs); assertEquals(false, otp.awaitingResult); assertEquals("otp_required", otp.message)
+    }
+
+    @Test fun `verify manda el paso y el cres, y un error sin transaccion no se toma por rechazo`() = runTest {
+        assertTrue("\"type\":\"AUTHENTICATION_CONTINUE\",\"value\":\"\"" in gw.buildVerifyBody("RB-5", "u1", ThreeDsStep.METHOD, null))
+        assertTrue("\"type\":\"BY_CRES\",\"value\":\"abc\"" in gw.buildVerifyBody("RB-5", "u1", ThreeDsStep.CHALLENGE, "abc"))
+        val web = WebClient.builder().exchangeFunction { reactor.core.publisher.Mono.just(org.springframework.web.reactive.function.client.ClientResponse
+            .create(org.springframework.http.HttpStatus.BAD_REQUEST).body("""{"error":{"type":"x"}}""").build()) }.build()
+        val failing = NuveiCardChargeGateway(NuveiHttp(web, cfg, Clock.systemUTC()), cfg)
+        val e = runCatching { failing.continueAuthentication(payment.copy(cardAttemptReference = "RB-5"), "u1", ThreeDsStep.CHALLENGE, "abc") }.exceptionOrNull()
+        assertTrue(e is PaymentProviderException)
+    }
+
+    private val browser = ThreeDsBrowser("https://api/3ds-return", "10.0.0.1", "es-EC", false, 24, 900, 1440, 300, "UA", "*/*")
+
     @Test fun `sin conexion la peticion no salio y se distingue de un resultado desconocido`() {
         val port = java.net.ServerSocket(0).use { it.localPort } // puerto libre: conexión rechazada
         val down = NuveiConfig("APP", "KEY", "https://l", "http://127.0.0.1:$port", java.math.BigDecimal(15), null)
@@ -55,13 +85,12 @@ class NuveiCardChargeGatewayTest {
     }
 
     @Test fun `la consulta de estado distingue aprobado, rechazado y en revision`() {
-        val status = NuveiPaymentStatusGateway(NuveiHttp(WebClient.create(), cfg, Clock.systemUTC()), cfg)
-        assertEquals(ProviderPaymentStatus.Paid("RB-1", 11500, "USD", "123456"),
-            status.parse("RB-1", """{"transaction":{"status":"success","status_detail":3,"id":"RB-1","authorization_code":"123456","amount":115.0}}"""))
-        assertEquals(ProviderPaymentStatus.Declined("RB-1"), status.parse("RB-1", """{"transaction":{"status":"failure","status_detail":9}}"""))
-        assertEquals(ProviderPaymentStatus.Open, status.parse("RB-1", """{"transaction":{"status":"pending","status_detail":1}}"""))
-        assertThrows(PaymentProviderException::class.java) { status.parse("RB-1", """{"transaction":{"status":"success","status_detail":3}}""") } // sin importe
-        assertEquals(false, status.supports(payment))
+                assertEquals(ProviderPaymentStatus.Paid("RB-1", 11500, "USD", "123456"),
+            NuveiPaymentStatusGateway.parse("RB-1", """{"transaction":{"status":"success","status_detail":3,"id":"RB-1","authorization_code":"123456","amount":115.0}}"""))
+        assertEquals(ProviderPaymentStatus.Declined("RB-1"), NuveiPaymentStatusGateway.parse("RB-1", """{"transaction":{"status":"failure","status_detail":9}}"""))
+        assertEquals(ProviderPaymentStatus.Open, NuveiPaymentStatusGateway.parse("RB-1", """{"transaction":{"status":"pending","status_detail":1}}"""))
+        assertThrows(PaymentProviderException::class.java) { NuveiPaymentStatusGateway.parse("RB-1", """{"transaction":{"status":"success","status_detail":3}}""") } // sin importe
+        assertEquals(false, NuveiPaymentStatusGateway(NuveiHttp(WebClient.create(), cfg, Clock.systemUTC()), cfg).supports(payment))
     }
 
     @Test fun `error 4xx sin transaccion se rechaza y 5xx es fallo del proveedor`() {

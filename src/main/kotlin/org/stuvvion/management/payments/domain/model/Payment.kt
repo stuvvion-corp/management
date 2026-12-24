@@ -4,6 +4,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import org.stuvvion.management.payments.api.model.PaymentPurpose
+import org.stuvvion.management.payments.api.model.ThreeDsStep
 import org.stuvvion.management.shared.domain.exception.ConflictException
 
 data class Payment(
@@ -33,6 +34,8 @@ data class Payment(
     val cardAttemptAt: Instant? = null,
     /** Id de la transacción de ese intento, si el proveedor llegó a informarlo. */
     val cardAttemptReference: String? = null,
+    /** Paso 3DS que el titular tiene pendiente. Sin él el proveedor no aprueba nada: si lo abandona, puede empezar otro intento. */
+    val cardAuthentication: ThreeDsStep? = null,
 ) {
     val isOpen: Boolean get() = status == PaymentStatus.PENDING
 
@@ -45,15 +48,32 @@ data class Payment(
     fun beginCardAttempt(now: Instant, hold: Duration): Payment {
         if (!isOpen) throw ConflictException("payment is not open")
         if (isCardAttemptInProgress(now, hold)) throw ConflictException("a card payment for this item is still being confirmed")
-        return copy(cardAttemptAt = now, cardAttemptReference = null, updatedAt = now)
+        return copy(cardAttemptAt = now, cardAttemptReference = null, cardAuthentication = null, updatedAt = now)
     }
 
-    fun isCardAttemptInProgress(now: Instant, hold: Duration): Boolean = cardAttemptAt?.let { now.isBefore(it.plus(hold)) } ?: false
+    fun isCardAttemptInProgress(now: Instant, hold: Duration): Boolean =
+        cardAuthentication == null && cardAttemptAt?.let { now.isBefore(it.plus(hold)) } ?: false
+
+    /** Hay un intento enviado que el proveedor aún podría aprobar, sin importar cuánto hace. */
+    val hasUnresolvedCardAttempt: Boolean get() = isOpen && cardAttemptAt != null && cardAuthentication == null
 
     fun withCardAttemptReference(reference: String, now: Instant): Payment = copy(cardAttemptReference = reference, updatedAt = now)
 
+    fun awaitingAuthentication(step: ThreeDsStep, reference: String, now: Instant): Payment =
+        copy(cardAttemptReference = reference, cardAuthentication = step, updatedAt = now)
+
+    /** El titular respondió el paso [step]: desde aquí el proveedor ya puede aprobar, y el intento vuelve a bloquear. */
+    fun resumeAuthentication(step: ThreeDsStep, now: Instant): Payment {
+        if (!isOpen) throw ConflictException("payment is not open")
+        if (cardAuthentication != step || cardAttemptReference == null) throw ConflictException("the payment is not waiting for that authentication step")
+        return copy(cardAttemptAt = now, cardAuthentication = null, updatedAt = now)
+    }
+
+    /** ¿La transacción [reference] es la del intento con tarjeta tokenizada? (no la del modal ni la de un enlace) */
+    fun isCardAttempt(reference: String?): Boolean = cardAttemptAt != null && (cardAttemptReference == null || cardAttemptReference == reference)
+
     /** El intento terminó sin cobrar: el cliente puede volver a intentarlo. */
-    fun endCardAttempt(now: Instant): Payment = copy(cardAttemptAt = null, cardAttemptReference = null, updatedAt = now)
+    fun endCardAttempt(now: Instant): Payment = copy(cardAttemptAt = null, cardAttemptReference = null, cardAuthentication = null, updatedAt = now)
 
     fun settle(outcome: WebhookOutcome, reference: String?, now: Instant, authorizationCode: String? = null): Payment {
         if (!isOpen) throw ConflictException("payment is already final")
