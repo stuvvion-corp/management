@@ -12,4 +12,6 @@ data class NuveiConfig(
     /** IVA en %, aplicado sobre el importe cobrado (que se asume con IVA incluido). Ecuador: 15. */
     val vatPercent: java.math.BigDecimal,
     val fallbackEmail: String?,
+    /** Logo de STUVVION en el Checkout; sin él, Nuvei muestra el suyo. */
+    val logoUrl: String? = null,
 )

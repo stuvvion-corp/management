@@ -17,7 +17,7 @@ class NuveiHttp(private val web: WebClient, private val config: NuveiConfig, pri
     data class Reply(val status: Int, val body: String)
 
     suspend fun post(url: String, json: String): Reply = try {
-        withTimeout(TIMEOUT.toMillis()) {
+        withTimeout(POST_TIMEOUT.toMillis()) {
             web.post().uri(url)
                 .headers { it.set("Auth-Token", NuveiAuth.token(config.appCode, config.appKey, clock.instant().epochSecond)) }
                 .contentType(MediaType.APPLICATION_JSON).bodyValue(json)
@@ -38,5 +38,9 @@ class NuveiHttp(private val web: WebClient, private val config: NuveiConfig, pri
         if (e is WebClientRequestException && (e.cause is ConnectException || e.cause is UnknownHostException)) PaymentNotSentException("nuvei_unreachable")
         else PaymentProviderException("nuvei_unreachable")
 
-    private companion object { val TIMEOUT: Duration = Duration.ofSeconds(15) }
+    private companion object {
+        val TIMEOUT: Duration = Duration.ofSeconds(15)
+        /** Un débito puede tardar más de 15 s; cortarlo antes deja sin respuesta un cobro que sí se hizo. Menor que los 60 s de Nginx. */
+        val POST_TIMEOUT: Duration = Duration.ofSeconds(45)
+    }
 }
