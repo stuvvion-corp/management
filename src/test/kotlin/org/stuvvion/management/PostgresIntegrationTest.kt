@@ -142,6 +142,25 @@ class PostgresIntegrationTest {
     }
 
     @Test
+    fun `una factura pagada se puede anular en la base, sin tocar importes ni revivirla`() = runTest {
+        val id = UUID.randomUUID()
+        db.sql(
+            """
+            INSERT INTO billing.invoice (id, organization_id, app_key, period, subscription_id, plan_version_id, status, currency, total_minor, created_by, created_at, updated_at)
+            VALUES (:id, :org, 'stuvgraph', '2026-12', :sub, :plan, 'DRAFT', 'USD', 1500, 'test', :at, :at)
+            """,
+        ).bind("id", id).bind("org", UUID.randomUUID()).bind("sub", UUID.randomUUID()).bind("plan", UUID.randomUUID()).bind("at", BASE).fetch().awaitRowsUpdated()
+        suspend fun set(change: String) = db.sql("UPDATE billing.invoice SET $change WHERE id = :id").bind("id", id).fetch().awaitRowsUpdated()
+
+        set("status = 'ISSUED'")
+        set("status = 'PAID'")
+        assertFails { set("status = 'VOID', void_reason = 'x', total_minor = 1") }
+        assertFails { set("status = 'ISSUED'") }
+        assertEquals(1L, set("status = 'VOID', void_reason = 'x'"))
+        assertFails { set("status = 'PAID'") }
+    }
+
+    @Test
     fun `audit_event is insert only`() = runTest {
         val id = UUID.randomUUID()
         db.sql(INSERT_AUDIT).bind("id", id).fetch().awaitRowsUpdated()
