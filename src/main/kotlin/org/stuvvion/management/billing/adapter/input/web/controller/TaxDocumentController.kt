@@ -40,6 +40,10 @@ class TaxDocumentController(private val query: QueryTaxDocuments, private val ma
         return manage.listByStatus(filter, limit).map { it.toAdminResponse() }
     }
 
+    @PostMapping("/api/v1/platform/billing/tax-documents/{invoiceId}/emit")
+    suspend fun emit(@AuthenticationPrincipal jwt: Jwt, @PathVariable invoiceId: UUID, @RequestHeader("X-Correlation-Id", required = false) corr: String?) =
+        manage.emit(invoiceId, RequestContext.actor(jwt), RequestContext.correlationId(corr)).toAdminResponse()
+
     @PostMapping("/api/v1/platform/billing/tax-documents/{invoiceId}/reissue")
     suspend fun reissue(@AuthenticationPrincipal jwt: Jwt, @PathVariable invoiceId: UUID, @RequestHeader("X-Correlation-Id", required = false) corr: String?) =
         manage.reissue(invoiceId, RequestContext.actor(jwt), RequestContext.correlationId(corr)).toAdminResponse()

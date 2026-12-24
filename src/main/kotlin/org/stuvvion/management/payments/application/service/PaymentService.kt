@@ -63,6 +63,9 @@ class PaymentService(
     private fun systemActor(provider: PaymentProvider) = Actor("payments:" + provider.name.lowercase(), ActorType.SYSTEM)
 
     // ---- iniciar cobro ----
+    override suspend fun hasSettledPayment(purpose: org.stuvvion.management.payments.api.model.PaymentPurpose, referenceId: java.util.UUID) =
+        payments.hasSucceeded(purpose, referenceId)
+
     override suspend fun startCheckout(request: CheckoutRequest): CheckoutSession {
         PaymentRules.requireValid(request)
         val provider = resolve(request.provider)

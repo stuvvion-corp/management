@@ -112,6 +112,17 @@ class BillingServiceTest {
     }
 
     @Test
+    fun `una factura marcada pagada a mano se anula y el periodo se puede generar otra vez`() = runTest {
+        val manual = BillingService(repo, repo, gateway, subs, pricing, usage, audit, PassThroughTx, clock, settled = { false })
+        seedUsage(0)
+        manual.run("2026-11", actor, null)
+        val id = repo.invoices.keys.single()
+        manual.issue(id, 0, actor, null); manual.pay(id, 1, actor, null)
+        assertEquals(InvoiceStatus.VOID, manual.void(id, 2, "cobro registrado por error", actor, null).status)
+        assertEquals(1, manual.run("2026-11", actor, null).created)
+    }
+
+    @Test
     fun `version obsoleta da conflicto`() = runTest {
         seedUsage(0)
         service.run("2026-11", actor, null)

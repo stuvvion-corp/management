@@ -48,6 +48,7 @@ class PaymentRefundAndReconciliationTest {
         val rows = initial.associateBy { it.id }.toMutableMap()
         override suspend fun insert(payment: Payment) = payment.also { rows[it.id] = it }
         override suspend fun findById(id: UUID) = rows[id]
+        override suspend fun hasSucceeded(purpose: org.stuvvion.management.payments.api.model.PaymentPurpose, referenceId: java.util.UUID) = false
         override suspend fun findOpen(purpose: PaymentPurpose, referenceId: UUID): Payment? = null
         override suspend fun update(payment: Payment, expectedVersion: Long) = payment.copy(version = expectedVersion + 1).also { rows[it.id] = it }
         override suspend fun markNotified(id: UUID, now: Instant) = true

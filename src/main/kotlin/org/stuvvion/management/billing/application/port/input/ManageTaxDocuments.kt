@@ -8,6 +8,8 @@ import org.stuvvion.management.shared.domain.model.Actor
 /** Seguimiento de las facturas electrónicas por el equipo de STUVVION. */
 interface ManageTaxDocuments {
     suspend fun listByStatus(status: TaxDocumentStatus?, limit: Int): List<TaxDocument>
+    /** Genera la factura electrónica de un cobro ya pagado que no la tiene. */
+    suspend fun emit(invoiceId: UUID, actor: Actor, correlationId: String?): TaxDocument
     /** Vuelve a emitir una rechazada con los datos fiscales actuales. */
     suspend fun reissue(invoiceId: UUID, actor: Actor, correlationId: String?): TaxDocument
     /** Registra que ya se anuló ante el SRI. */

@@ -1,5 +1,7 @@
 package org.stuvvion.management.billing
 
+import org.junit.jupiter.api.Assertions.assertThrows
+import kotlinx.coroutines.runBlocking
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.Duration
@@ -132,6 +134,18 @@ class TaxDocumentServiceTest {
         assertEquals(TaxDocumentStatus.AUTHORIZED, doc(inv).status)
         assertEquals("AUTH", doc(inv).authorizationNumber)
         assertEquals(1, issuer.requests.size)
+    }
+
+    @Test
+    fun `an invoice paid while invoicing was off can be emitted once`() = runTest {
+        saveProfile()
+        val inv = paid(tax = service(enabled = false))
+        assertTrue(documents.rows.isEmpty())
+        assertThrows(ConflictException::class.java) { runBlocking { service(enabled = false).emit(inv.id, owner, null) } }
+        assertEquals(TaxDocumentStatus.PENDING, service.emit(inv.id, owner, null).status)
+        assertThrows(ConflictException::class.java) { runBlocking { service.emit(inv.id, owner, null) } }
+        service.processDue()
+        assertEquals(TaxDocumentStatus.SENT, doc(inv).status)
     }
 
     @Test

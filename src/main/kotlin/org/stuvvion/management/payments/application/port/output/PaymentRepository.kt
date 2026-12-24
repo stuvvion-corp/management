@@ -9,6 +9,7 @@ interface PaymentRepository {
     /** @throws org.stuvvion.management.shared.domain.exception.ConflictException si ya hay un cobro abierto para esa referencia. */
     suspend fun insert(payment: Payment): Payment
     suspend fun findById(id: UUID): Payment?
+    suspend fun hasSucceeded(purpose: PaymentPurpose, referenceId: UUID): Boolean
     suspend fun findOpen(purpose: PaymentPurpose, referenceId: UUID): Payment?
     suspend fun update(payment: Payment, expectedVersion: Long): Payment?
     suspend fun markNotified(id: UUID, now: Instant): Boolean
