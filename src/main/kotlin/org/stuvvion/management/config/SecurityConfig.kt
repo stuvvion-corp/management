@@ -125,6 +125,7 @@ class SecurityConfig {
                 // Customer accounts of an organization (invite its owner when it was created by hand in Manager).
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/organizations/*/members").hasAuthority("SCOPE_organizations:read")
                 ex.pathMatchers(HttpMethod.POST, "/api/v1/platform/organizations/*/members").hasAuthority("SCOPE_organizations:write")
+                ex.pathMatchers(HttpMethod.PUT, "/api/v1/platform/organizations/*/members/*/email").hasAuthority("SCOPE_organizations:write")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/organizations/*/subscriptions", "/api/v1/platform/organizations/*/subscriptions/**")
                     .hasAuthority("SCOPE_subscriptions:read")
                 ex.pathMatchers("/api/v1/platform/organizations/*/subscriptions", "/api/v1/platform/organizations/*/subscriptions/**")

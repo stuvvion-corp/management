@@ -142,9 +142,9 @@ class TenantAuthWiringConfig {
 
     @Bean
     fun platformOrganizationMembersService(
-        users: TenantUserRepository, tokens: TenantTokenRepository, mailer: TenantMailer, organizations: OrganizationProvisioner,
-        audit: AuditRecorder, tx: TransactionRunner, clock: Clock, settings: TenantAuthSettings,
-    ) = PlatformOrganizationMembersService(users, tokens, mailer, organizations, audit, tx, clock, settings)
+        users: TenantUserRepository, tokens: TenantTokenRepository, sessions: TenantSessionRepository, mailer: TenantMailer,
+        organizations: OrganizationProvisioner, audit: AuditRecorder, tx: TransactionRunner, clock: Clock, settings: TenantAuthSettings,
+    ) = PlatformOrganizationMembersService(users, tokens, sessions, mailer, organizations, audit, tx, clock, settings)
 
     @Bean
     fun tenantAppAccessService(

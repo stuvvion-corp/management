@@ -50,7 +50,7 @@ class TenantAuthFlowTest {
     private val auth = TenantAuthenticationService(users, sessions, hasher, issuer, orgs, audit, PassThroughTx, clock, settings)
     private val recovery = TenantPasswordRecoveryService(users, sessions, tokens, hasher, mail, audit, PassThroughTx, clock, settings)
     private val account = TenantAccountService(users, sessions, tokens, hasher, mail, orgs, audit, PassThroughTx, clock, settings)
-    private val platformMembers = PlatformOrganizationMembersService(users, tokens, mail, orgs, rec, PassThroughTx, clock, settings)
+    private val platformMembers = PlatformOrganizationMembersService(users, tokens, sessions, mail, orgs, rec, PassThroughTx, clock, settings)
     private val apps = TenantAppAccessService(users, tokens, FakeApplications(), subs, orgs, audit, PassThroughTx, clock, settings)
 
     private val pw = "Correct-horse-battery-9"
@@ -176,6 +176,22 @@ class TenantAuthFlowTest {
         apps.subscribe(user.id, "stuvgraph", UUID.randomUUID(), client)
         assertTrue(apps.launch(user.id, "stuvgraph", client).launchUrl.startsWith("https://cms.example/management/sso?code="))
         assertEquals(listOf("admin@stuvvion.com"), platformMembers.list(org.id).map { it.email })
+    }
+
+    @Test fun `platform admin moves an owner to another email and the old access stops working`() = runTest {
+        val id = registerAndVerify()
+        val org = users.map.getValue(id).organizationId
+        val actor = Actor("admin-1", ActorType.PLATFORM_USER)
+        auth.login("ana@acme.com", pw, client)
+
+        assertFailsWith<NotFoundException> { platformMembers.changeEmail(UUID.randomUUID(), id, "new@acme.com", actor, null) }
+        val moved = platformMembers.changeEmail(org, id, " New@acme.com ", actor, null)
+
+        assertEquals("new@acme.com", moved.email); assertTrue(moved.invitationPending); assertFalse(moved.emailVerified)
+        assertNull(users.map.getValue(id).passwordHash)
+        assertTrue(sessions.map.values.all { it.revokedAt != null })
+        assertEquals("new@acme.com", mail.invitations.last().first)
+        assertFailsWith<InvalidInputException> { platformMembers.changeEmail(org, id, "new@acme.com", actor, null) }
     }
 
     @Test fun `platform invite rejects duplicates, unknown or inactive organizations and bad input`() = runTest {
