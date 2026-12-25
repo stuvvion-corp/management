@@ -43,7 +43,7 @@ Los tokens de administrador (`stuvvion-management-admin`) y los de servicio tien
 ## Configuración
 
 `TENANT_JWT_ISSUER`, `TENANT_ACCESS_TTL_SECONDS`, `TENANT_REFRESH_TTL_DAYS`, `TENANT_MAX_FAILED_ATTEMPTS`, `TENANT_LOCK_MINUTES`, `TENANT_SELF_SERVICE_TRIAL_DAYS`,
-`CUSTOMER_PORTAL_URL` (enlaces de los correos), `TENANT_MAIL_FROM`, `TENANT_LAUNCH_STUVGRAPH_URL`, `TENANT_LAUNCH_STUVCOMMERCE_URL` (p. ej. `https://cms.tu-dominio.com/management/sso`).
+`CUSTOMER_PORTAL_URL` (enlaces de los correos), `TENANT_MAIL_FROM`, `TENANT_LAUNCH_STUVGRAPH_URL`, `TENANT_LAUNCH_STUVCOMMERCE_URL`, `TENANT_LAUNCH_STUVFACT_URL`, `TENANT_LAUNCH_STUVERP_URL` (p. ej. `https://e-invoice.tu-dominio.com/`). Sin URL, la app no muestra «Open».
 Comparte `ADMIN_JWT_PRIVATE_KEY` y SMTP con la autenticación de administradores. Las cuentas de servicio de cada app necesitan los scopes `tenant:sso:validate` y `entitlements:read` (la app consulta SOLO las cuotas de su propio `app_key`).
 
 ## Seed (desarrollo / primera puesta en marcha)
