@@ -8,6 +8,7 @@ import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.stuvvion.management.shared.adapter.input.web.RequestContext
 import org.stuvvion.management.tenantauth.adapter.input.web.dto.request.PlatformInviteMemberRequest
+import org.stuvvion.management.tenantauth.adapter.input.web.dto.request.TenantEmailRequest
 import org.stuvvion.management.tenantauth.adapter.input.web.dto.response.TenantMemberResponse
 import org.stuvvion.management.tenantauth.adapter.input.web.mapper.TenantAuthMapper
 import org.stuvvion.management.tenantauth.application.port.input.ManageOrganizationMembers
@@ -42,5 +44,17 @@ class PlatformOrganizationMembersController(private val members: ManageOrganizat
                 organizationId, body.email, body.displayName, body.role ?: TenantRole.OWNER,
                 RequestContext.actor(jwt), RequestContext.correlationId(correlationId),
             ),
+        )
+
+    @PutMapping("/{memberId}/email")
+    suspend fun changeEmail(
+        @PathVariable organizationId: UUID,
+        @PathVariable memberId: UUID,
+        @Valid @RequestBody body: TenantEmailRequest,
+        @AuthenticationPrincipal jwt: Jwt,
+        @RequestHeader("X-Correlation-Id", required = false) correlationId: String?,
+    ): TenantMemberResponse =
+        TenantAuthMapper.toResponse(
+            members.changeEmail(organizationId, memberId, body.email, RequestContext.actor(jwt), RequestContext.correlationId(correlationId)),
         )
 }

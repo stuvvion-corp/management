@@ -47,12 +47,13 @@ class R2dbcTenantUserRepository(private val db: DatabaseClient) : TenantUserRepo
 
     override suspend fun update(user: TenantUser) {
         db.sql(
-            "UPDATE tenantauth.tenant_user SET display_name = :name, password_hash = :ph, role = :role, enabled = :enabled, " +
+            "UPDATE tenantauth.tenant_user SET email = :email, display_name = :name, password_hash = :ph, role = :role, enabled = :enabled, " +
                     "email_verified_at = :ev, failed_attempts = :fa, locked_until = :lock, password_changed_at = :pca, last_login_at = :ll, " +
                     "updated_at = :uat WHERE id = :id",
         )
             .bind("id", user.id)
             .bind("name", user.displayName)
+            .bind("email", user.email)
             .bindOrNull("ph", user.passwordHash, String::class.java)
             .bind("role", user.role.name).bind("enabled", user.enabled)
             .bindOrNull("ev", user.emailVerifiedAt?.utc(), OffsetDateTime::class.java)
