@@ -89,9 +89,14 @@ class TenantAuthWiringConfig {
         @Value("\${management.tenantauth.self-service-trial-days:0}") trialDays: Int,
         @Value("\${management.tenantauth.launch.stuvgraph-url:}") stuvgraphUrl: String,
         @Value("\${management.tenantauth.launch.stuvcommerce-url:}") stuvcommerceUrl: String,
+        @Value("\${management.tenantauth.launch.stuvfact-url:}") stuvfactUrl: String,
+        @Value("\${management.tenantauth.launch.stuverp-url:}") stuverpUrl: String,
     ): TenantAuthSettings {
-        val launch = mapOf("stuvgraph" to stuvgraphUrl, "stuvcommerce" to stuvcommerceUrl).filterValues { it.isNotBlank() }
-        if (launch.isEmpty()) log.warn("Ninguna URL de acceso a apps configurada (TENANT_LAUNCH_STUVGRAPH_URL / TENANT_LAUNCH_STUVCOMMERCE_URL): los clientes no podrán abrir sus apps.")
+        val launch = mapOf(
+            "stuvgraph" to stuvgraphUrl, "stuvcommerce" to stuvcommerceUrl,
+            "stuvfact" to stuvfactUrl, "stuverp" to stuverpUrl,
+        ).filterValues { it.isNotBlank() }
+        if (launch.isEmpty()) log.warn("Ninguna URL de acceso a apps configurada (TENANT_LAUNCH_<APP>_URL): los clientes no podrán abrir sus apps.")
         return TenantAuthSettings(
             maxFailedAttempts = maxFailed, lockDuration = Duration.ofMinutes(lockMinutes), refreshTtl = Duration.ofDays(refreshDays),
             selfServiceTrialDays = trialDays, appLaunchUrls = launch,

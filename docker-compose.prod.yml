@@ -122,6 +122,8 @@ services:
       # App launch (SSO) URLs
       TENANT_LAUNCH_STUVGRAPH_URL: ${TENANT_LAUNCH_STUVGRAPH_URL:-}
       TENANT_LAUNCH_STUVCOMMERCE_URL: ${TENANT_LAUNCH_STUVCOMMERCE_URL:-}
+      TENANT_LAUNCH_STUVFACT_URL: ${TENANT_LAUNCH_STUVFACT_URL:-}
+      TENANT_LAUNCH_STUVERP_URL: ${TENANT_LAUNCH_STUVERP_URL:-}
     # Firebase service account (only if PUSH_PROVIDER=fcm): place it in ./secrets/fcm-service-account.json
     volumes:
       - ./secrets:/run/secrets:ro
