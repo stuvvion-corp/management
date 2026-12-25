@@ -9,6 +9,7 @@ import org.stuvvion.management.audit.api.model.AuditOutcome
 import org.stuvvion.management.audit.api.model.AuditRecord
 import org.stuvvion.management.payments.api.PaymentSettlementListener
 import org.stuvvion.management.payments.api.PaymentsApi
+import org.stuvvion.management.payments.api.model.SavedCardInfo
 import org.stuvvion.management.payments.api.model.CardPaymentResult
 import org.stuvvion.management.payments.api.model.CheckoutRequest
 import org.stuvvion.management.payments.api.model.CheckoutSession
@@ -195,6 +196,9 @@ class PaymentService(
             mapOf("step" to step.name, "result" to (charged.outcome?.name ?: "PENDING")))
         return resolve(payment, charged)
     }
+
+    override suspend fun describeSavedCard(userId: String, cardToken: String): SavedCardInfo? =
+        cardByProvider[PaymentProvider.NUVEI]?.describe(userId, cardToken)
 
     override suspend fun hasUnresolvedCardPayment(purpose: PaymentPurpose, referenceId: UUID): Boolean =
         payments.findOpen(purpose, referenceId)?.hasUnresolvedCardAttempt == true

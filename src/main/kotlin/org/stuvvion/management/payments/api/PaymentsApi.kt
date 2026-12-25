@@ -1,5 +1,6 @@
 package org.stuvvion.management.payments.api
 
+import org.stuvvion.management.payments.api.model.SavedCardInfo
 import java.util.UUID
 import org.stuvvion.management.payments.api.model.CardPaymentRequest
 import org.stuvvion.management.payments.api.model.CardPaymentResult
@@ -26,5 +27,8 @@ interface PaymentsApi {
     suspend fun startEmbeddedCheckout(request: CheckoutRequest): EmbeddedCheckout
 
     /** ¿Hay un cobro con tarjeta enviado cuyo resultado aún se desconoce? Cobrar de nuevo podría duplicarlo. */
+    /** Datos visibles de una tarjeta guardada, o null si el procesador no la devuelve ahora. */
+    suspend fun describeSavedCard(userId: String, cardToken: String): SavedCardInfo? = null
+
     suspend fun hasUnresolvedCardPayment(purpose: PaymentPurpose, referenceId: UUID): Boolean
 }

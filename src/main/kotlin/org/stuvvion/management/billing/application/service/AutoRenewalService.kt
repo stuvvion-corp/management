@@ -99,7 +99,18 @@ class AutoRenewalService(
         return charge(invoice, renewal.payerEmail, command.cardToken, command.browser)
     }
 
-    override suspend fun find(organizationId: UUID, appKey: String): AutoRenewalView = view(current(organizationId, appKey))
+    override suspend fun find(organizationId: UUID, appKey: String): AutoRenewalView = view(withCardDetails(current(organizationId, appKey)))
+
+    /** Completa una vez los datos visibles de la tarjeta cuando el alta llegó sin ellos. */
+    private suspend fun withCardDetails(r: AutoRenewal): AutoRenewal {
+        val cipher = r.card.tokenCipher ?: return r
+        val keyId = r.card.tokenKeyId ?: return r
+        if (r.card.last4 != null || r.status == AutoRenewalStatus.CANCELLED) return r
+        val info = payments.describeSavedCard(r.organizationId.toString(), vault.open(cipher, keyId, r.subscriptionId))?.takeIf { it.last4 != null } ?: return r
+        val next = r.copy(card = r.card.copy(brand = info.brand, last4 = info.last4, expiry = info.expiry), updatedAt = now())
+        renewals.save(next) // si otro cambio se adelantó, se completará en la siguiente consulta
+        return next
+    }
 
     override suspend fun cancel(organizationId: UUID, appKey: String, actor: Actor, correlationId: String?): AutoRenewalView {
         val current = current(organizationId, appKey)
