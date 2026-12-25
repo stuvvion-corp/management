@@ -1,11 +1,14 @@
 package org.stuvvion.management.payments.adapter.output.nuvei
 
+import java.net.URLEncoder
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.stuvvion.management.payments.api.model.SavedCardInfo
 import org.stuvvion.management.payments.api.model.ThreeDsAction
 import org.stuvvion.management.payments.api.model.ThreeDsBrowser
 import org.stuvvion.management.payments.api.model.ThreeDsStep
@@ -30,6 +33,20 @@ class NuveiCardChargeGateway(private val web: NuveiHttp, private val config: Nuv
     override suspend fun charge(payment: Payment, cardToken: String, userId: String, payerEmail: String, threeDs: ThreeDsBrowser?): CardChargeResult {
         val reply = web.post(config.cardsBaseUrl.trimEnd('/') + "/v2/transaction/debit/", buildBody(payment, cardToken, userId, payerEmail, threeDs))
         return parse(reply.status, reply.body)
+    }
+
+    // Nuvei no devuelve los últimos dígitos al reutilizar una tarjeta ya guardada: hay que leerlos de su lista.
+    override suspend fun describe(userId: String, cardToken: String): SavedCardInfo? = try {
+        val url = config.cardsBaseUrl.trimEnd('/') + "/v2/card/list?uid=" + URLEncoder.encode(userId, Charsets.UTF_8)
+        val reply = web.get(url)
+        if (reply.status != 200) null else parseCard(reply.body, cardToken)
+    } catch (_: PaymentProviderException) { null }
+
+    internal fun parseCard(body: String, cardToken: String): SavedCardInfo? {
+        val cards = try { Json.parseToJsonElement(body).jsonObject["cards"] as? JsonArray } catch (_: Exception) { null } ?: return null
+        val card = cards.filterIsInstance<JsonObject>().firstOrNull { it.str("token") == cardToken } ?: return null
+        val month = card.str("expiry_month"); val year = card.str("expiry_year")
+        return SavedCardInfo(card.str("type")?.take(8), card.str("number")?.takeIf { it.matches(Regex("\\d{4}")) }, if (month != null && year != null) "$month/$year" else null)
     }
 
     override suspend fun continueAuthentication(payment: Payment, userId: String, step: ThreeDsStep, cres: String?): CardChargeResult {

@@ -103,4 +103,11 @@ class NuveiCardChargeGatewayTest {
         assertTrue(body.contains("\"token\":\"tok_abc\"")); assertTrue(body.contains(payment.id.toString())); assertTrue(body.contains("\"vat\":15.0"))
         assertTrue(!body.contains("number") && !body.contains("cvc"))
     }
+
+    @Test fun `reads the visible data of a saved card from the list`() {
+        val body = """{"cards":[{"token":"9","type":"mc","number":"4444","expiry_month":"1","expiry_year":"2030"},{"token":"7","type":"vi","number":"1111","expiry_month":"11","expiry_year":"2027"}]}"""
+        val card = gw.parseCard(body, "7")!!
+        assertEquals(listOf("vi", "1111", "11/2027"), listOf(card.brand, card.last4, card.expiry))
+        assertEquals(null, gw.parseCard(body, "8")); assertEquals(null, gw.parseCard("oops", "7"))
+    }
 }
