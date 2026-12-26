@@ -24,6 +24,9 @@ Authorization: Bearer <token de la cuenta, con scope organization-tokens:issue>
 Devuelve un token de 120 s con `org_id`, sin scopes ni rol: la app que lo recibe lo trata como un operador, no como administrador. 404 si la organización no está activa. Cada emisión queda en auditoría.
 **Este scope vale para todas las organizaciones.** Darlo solo a la app que lo necesita y rotar su secreto si hay dudas.
 
+## Catálogo de conectores de un producto
+`GET /api/v1/organizations/{id}/integrations` (scope `entitlements:read`, solo cuentas de servicio) devuelve las integraciones activas para el `appKey` de la cuenta y si el plan de la organización las incluye. El producto las muestra en su módulo Integraciones y guarda allí las credenciales. El catálogo se administra en Manager.
+
 ## STUVVION Payments
 Una sola cuenta: `stuvvion-stuvpayments`, `appKey=stuvpayments`, scopes `organization-tokens:issue entitlements:read usage:write`. Lee el límite `ai.tokens.monthly` del plan de cada organización y reporta el consumo en la métrica `ai.tokens`. El precio y los límites se definen en los planes de `stuvpayments` en Manager.
 

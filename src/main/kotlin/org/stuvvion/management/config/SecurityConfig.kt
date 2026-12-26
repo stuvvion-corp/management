@@ -112,6 +112,8 @@ class SecurityConfig {
                 // lo hace EntitlementService con el contexto del token; aquí solo se exige un scope válido.
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/organizations/*/entitlements")
                     .hasAnyAuthority("SCOPE_entitlements:read", "SCOPE_entitlements:read:platform")
+                // Catálogo de conectores que un producto muestra a su cliente (solo cuentas de servicio; lo comprueba el controlador).
+                ex.pathMatchers(HttpMethod.GET, "/api/v1/organizations/*/integrations").hasAuthority("SCOPE_entitlements:read")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/entitlement-definitions")
                     .hasAnyAuthority("SCOPE_entitlements:read", "SCOPE_entitlements:read:platform", "SCOPE_plans:read")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/plans", "/api/v1/plans/**")
