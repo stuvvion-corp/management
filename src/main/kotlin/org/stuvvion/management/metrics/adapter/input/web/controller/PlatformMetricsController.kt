@@ -1,5 +1,10 @@
 package org.stuvvion.management.metrics.adapter.input.web.controller
 
+import java.util.UUID
+import org.stuvvion.management.metrics.application.port.input.GetPlatformReports
+import org.stuvvion.management.metrics.domain.model.ClientBilling
+import org.stuvvion.management.metrics.domain.model.ClientUsage
+import org.stuvvion.management.metrics.domain.model.PaymentContext
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.oauth2.jwt.Jwt
@@ -16,7 +21,19 @@ import org.stuvvion.management.shared.adapter.input.web.TokenClaims
 
 @RestController
 @RequestMapping("/api/v1/platform/metrics")
-class PlatformMetricsController(private val metrics: GetPlatformMetrics) {
+class PlatformMetricsController(private val metrics: GetPlatformMetrics, private val reports: GetPlatformReports) {
+
+    /** Consumo del periodo de todos los clientes. */
+    @GetMapping("/usage")
+    suspend fun usage(@RequestParam(required = false) period: String?): List<ClientUsage> = reports.usage(period)
+
+    /** Todos los clientes con sus facturas del periodo (sin factura: campos nulos). */
+    @GetMapping("/billing")
+    suspend fun billing(@RequestParam(required = false) period: String?): List<ClientBilling> = reports.billing(period)
+
+    /** Cliente, contacto y aplicación de cada cobro mostrado. */
+    @GetMapping("/payment-contexts")
+    suspend fun paymentContexts(@RequestParam ids: List<UUID>): List<PaymentContext> = reports.paymentContexts(ids)
 
     /** One call replaces the dashboard's per-organization fan-out. Each section needs its own scope; with none of them the request is 403. */
     @GetMapping("/summary")

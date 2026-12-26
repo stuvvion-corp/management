@@ -1,5 +1,10 @@
 package org.stuvvion.management.metrics.adapter.output.persistence
 
+import java.util.UUID
+import org.stuvvion.management.metrics.domain.model.ClientBilling
+import org.stuvvion.management.metrics.domain.model.ClientContact
+import org.stuvvion.management.metrics.domain.model.ClientUsage
+import org.stuvvion.management.metrics.domain.model.PaymentContext
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneOffset
@@ -16,6 +21,45 @@ import org.stuvvion.management.metrics.domain.model.UsageBucket
  * It never writes. (Documented exception to "no cross-context SQL" — see docs/ADR-007-metrics-read-model.md.)
  */
 class R2dbcMetricsReader(private val db: DatabaseClient) : MetricsReader {
+
+    private companion object {
+        /** Columnas del cliente `o` con su propietario más antiguo. */
+        const val CLIENT = "o.id AS organization_id, o.name, o.slug, o.status AS org_status, " +
+            "(SELECT u.display_name FROM tenantauth.tenant_user u WHERE u.organization_id = o.id AND u.role = 'OWNER' ORDER BY u.created_at LIMIT 1) AS contact_name, " +
+            "(SELECT u.email FROM tenantauth.tenant_user u WHERE u.organization_id = o.id AND u.role = 'OWNER' ORDER BY u.created_at LIMIT 1) AS contact_email"
+    }
+
+    override suspend fun clientUsage(period: String): List<ClientUsage> =
+        db.sql(
+            "SELECT u.organization_id, o.name, u.app_key, u.metric, sum(u.quantity) AS q FROM metering.usage_aggregate u " +
+                "JOIN organizations.organization o ON o.id = u.organization_id WHERE u.period = :p " +
+                "GROUP BY u.organization_id, o.name, u.app_key, u.metric ORDER BY o.name, u.app_key, u.metric",
+        ).bind("p", period).map { r, _ ->
+            ClientUsage(r.get("organization_id", UUID::class.java)!!, r.get("name", String::class.java)!!, r.get("app_key", String::class.java)!!,
+                r.get("metric", String::class.java)!!, r.get("q", BigDecimal::class.java)!!)
+        }.flow().toList()
+
+    override suspend fun clientBilling(period: String): List<ClientBilling> =
+        db.sql(
+            "SELECT $CLIENT, i.id AS invoice_id, i.app_key, i.status AS invoice_status, i.currency, i.total_minor, t.status AS tax_status " +
+                "FROM organizations.organization o LEFT JOIN billing.invoice i ON i.organization_id = o.id AND i.period = :p AND i.status <> 'VOID' " +
+                "LEFT JOIN billing.tax_document t ON t.invoice_id = i.id ORDER BY o.name, i.app_key LIMIT 2000",
+        ).bind("p", period).map { r, _ ->
+            ClientBilling(r.client(), r.get("invoice_id", UUID::class.java), r.get("app_key", String::class.java), r.get("invoice_status", String::class.java),
+                r.get("currency", String::class.java)?.trim(), r.get("total_minor", java.lang.Long::class.java)?.toLong(), r.get("tax_status", String::class.java))
+        }.flow().toList()
+
+    override suspend fun paymentContexts(paymentIds: List<UUID>): List<PaymentContext> =
+        db.sql(
+            "SELECT $CLIENT, p.id AS payment_id, i.app_key FROM payments.payment p JOIN organizations.organization o ON o.id = p.organization_id " +
+                "LEFT JOIN billing.invoice i ON i.id = p.reference_id WHERE p.id IN (:ids)",
+        ).bind("ids", paymentIds).map { r, _ -> PaymentContext(r.get("payment_id", UUID::class.java)!!, r.client(), r.get("app_key", String::class.java)) }
+            .flow().toList()
+
+    private fun io.r2dbc.spi.Readable.client() = ClientContact(
+        get("organization_id", UUID::class.java)!!, get("name", String::class.java)!!, get("slug", String::class.java)!!,
+        get("org_status", String::class.java)!!, get("contact_name", String::class.java), get("contact_email", String::class.java),
+    )
 
     override suspend fun organizationsByStatus() = counts("SELECT status AS k, count(*) AS n FROM organizations.organization GROUP BY status ORDER BY status")
     override suspend fun subscriptionsByStatus() = counts("SELECT status AS k, count(*) AS n FROM entitlements.subscription GROUP BY status ORDER BY status")

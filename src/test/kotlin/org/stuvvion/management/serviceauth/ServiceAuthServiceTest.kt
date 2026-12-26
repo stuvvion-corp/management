@@ -40,6 +40,12 @@ private class FakeAccounts : ServiceAccountRepository {
         map[account.clientId] = account
     }
 
+    override suspend fun update(clientId: String, description: String, scopes: Set<String>, appKey: String?, now: Instant): Boolean {
+        val a = map[clientId] ?: return false
+        map[clientId] = a.copy(description = description, scopes = scopes, appKey = appKey, updatedAt = now)
+        return true
+    }
+
     override suspend fun registerFailure(clientId: String, maxAttempts: Int, lockedUntil: Instant, now: Instant) {
         val a = map[clientId] ?: return
         val f = a.failedAttempts + 1
@@ -89,6 +95,15 @@ class ServiceAuthServiceTest {
 
     private suspend fun createAccount(scopes: Set<String> = setOf("entitlements:read", "usage:write")) =
         service.create("admin-1", "stuvvion-test", "test", scopes, "stuvgraph")
+
+    @Test fun `an account can be corrected without changing its secret`() = runTest {
+        val created = createAccount()
+        val updated = assertNotNull(service.update("admin-1", "stuvvion-test", "fixed", setOf("usage:write"), " "))
+        assertEquals(setOf("usage:write"), updated.scopes)
+        assertEquals(null, updated.appKey)
+        assertNotNull(service.clientCredentials("stuvvion-test", created.clientSecret, null))
+        assertEquals(null, service.update("admin-1", "missing", "x", setOf("usage:write"), null))
+    }
 
     @Test fun `valid credentials produce a token whose claims are signed and scoped`() = runTest {
         val created = createAccount()

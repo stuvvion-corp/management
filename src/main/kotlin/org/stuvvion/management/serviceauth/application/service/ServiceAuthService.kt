@@ -53,8 +53,7 @@ class ServiceAuthService(
     override suspend fun create(actor: String, clientId: String, description: String, scopes: Set<String>, appKey: String?): CreatedServiceAccount {
         val id = clientId.trim().lowercase()
         require(CLIENT_ID.matches(id)) { "invalid clientId" }
-        require(scopes.isNotEmpty() && scopes.all { SCOPE.matches(it) }) { "invalid scopes" }
-        require(scopes.none { it.startsWith(CREDENTIALS_SCOPE_PREFIX) }) { "credentials scopes cannot be granted to service accounts" }
+        requireValidScopes(scopes)
         require(accounts.findByClientId(id) == null) { "service account already exists" }
         val secret = newSecret()
         val now = clock.instant()
@@ -75,6 +74,19 @@ class ServiceAuthService(
         accounts.rotateSecret(id, hash(secret), if (grace == 0L) null else now.plusSeconds(grace), now)
         audit.record(record("service-auth.rotate", id, AuditOutcome.SUCCESS, actor, mapOf("graceSeconds" to grace.toString())))
         return CreatedServiceAccount(id, secret, account.scopes)
+    }
+
+    override suspend fun update(actor: String, clientId: String, description: String, scopes: Set<String>, appKey: String?): ServiceAccount? {
+        val id = clientId.trim().lowercase()
+        requireValidScopes(scopes)
+        if (!accounts.update(id, description.take(200), scopes, appKey?.trim()?.ifBlank { null }, clock.instant())) return null
+        audit.record(record("service-auth.update", id, AuditOutcome.SUCCESS, actor, mapOf("scopes" to scopes.sorted().joinToString(" "), "appKey" to (appKey ?: ""))))
+        return accounts.findByClientId(id)
+    }
+
+    private fun requireValidScopes(scopes: Set<String>) {
+        require(scopes.isNotEmpty() && scopes.all { SCOPE.matches(it) }) { "invalid scopes" }
+        require(scopes.none { it.startsWith(CREDENTIALS_SCOPE_PREFIX) }) { "credentials scopes cannot be granted to service accounts" }
     }
 
     override suspend fun setEnabled(actor: String, clientId: String, enabled: Boolean): Boolean {

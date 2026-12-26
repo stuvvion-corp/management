@@ -14,5 +14,6 @@ interface ServiceAccountRepository {
 
     /** Replaces the secret; the old one stays valid until [previousValidUntil] (null = revoke immediately). */
     suspend fun rotateSecret(clientId: String, newHash: String, previousValidUntil: Instant?, now: Instant): Boolean
+    suspend fun update(clientId: String, description: String, scopes: Set<String>, appKey: String?, now: Instant): Boolean
     suspend fun setEnabled(clientId: String, enabled: Boolean, now: Instant): Boolean
 }

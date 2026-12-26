@@ -77,6 +77,13 @@ class R2dbcServiceAccountRepository(private val db: DatabaseClient) : ServiceAcc
         return bound.fetch().awaitRowsUpdated() > 0
     }
 
+    override suspend fun update(clientId: String, description: String, scopes: Set<String>, appKey: String?, now: Instant): Boolean {
+        val spec = db.sql("UPDATE serviceauth.service_account SET description = :d, scopes = :s, app_key = :a, updated_at = :now WHERE client_id = :c")
+            .bind("d", description).bind("s", scopes.sorted().toTypedArray()).bind("now", now.utc()).bind("c", clientId)
+        val bound = if (appKey == null) spec.bindNull("a", String::class.java) else spec.bind("a", appKey)
+        return bound.fetch().awaitRowsUpdated() > 0
+    }
+
     override suspend fun setEnabled(clientId: String, enabled: Boolean, now: Instant): Boolean =
         db.sql("UPDATE serviceauth.service_account SET enabled = :e, updated_at = :now WHERE client_id = :c")
             .bind("e", enabled)
