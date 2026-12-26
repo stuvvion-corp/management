@@ -1,5 +1,7 @@
 package org.stuvvion.management.serviceauth.adapter.input.web.controller
 
+import org.stuvvion.management.serviceauth.adapter.input.web.dto.request.UpdateServiceAccountRequest
+import org.springframework.web.bind.annotation.PutMapping
 import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
@@ -33,6 +35,15 @@ class ServiceAccountsController(private val accounts: ManageServiceAccounts) {
     suspend fun create(@AuthenticationPrincipal jwt: Jwt, @Valid @RequestBody body: CreateServiceAccountRequest): ServiceAccountSecretResponse =
         try {
             ServiceAccountMapper.toResponse(accounts.create(RequestContext.actor(jwt).id, body.clientId, body.description, body.scopes, body.appKey))
+        } catch (e: IllegalArgumentException) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, e.message)
+        }
+
+    @PutMapping("/{clientId}")
+    suspend fun update(@AuthenticationPrincipal jwt: Jwt, @PathVariable clientId: String, @Valid @RequestBody body: UpdateServiceAccountRequest): ServiceAccountResponse =
+        try {
+            accounts.update(RequestContext.actor(jwt).id, clientId, body.description, body.scopes, body.appKey)
+                ?.let(ServiceAccountMapper::toResponse) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "not found")
         } catch (e: IllegalArgumentException) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, e.message)
         }

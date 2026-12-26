@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.springframework.r2dbc.core.DatabaseClient
+import org.stuvvion.management.metrics.adapter.output.persistence.R2dbcMetricsReader
 import org.stuvvion.management.billing.adapter.output.persistence.R2dbcBillingProfileRepository
 import org.stuvvion.management.billing.adapter.output.persistence.R2dbcBillingRepository
 import org.stuvvion.management.billing.adapter.output.persistence.R2dbcTaxDocumentRepository
@@ -43,6 +44,18 @@ class TaxDocumentsPostgresIntegrationTest {
     }
 
     @AfterAll fun stop() = pg.stop()
+
+    @Test
+    fun `platform reports run against the real schema`() = runTest {
+        val org = UUID.randomUUID()
+        db.sql("INSERT INTO organizations.organization (id, slug, name, created_at, updated_at) VALUES (:id, 'reportes', 'Reportes', now(), now())")
+            .bind("id", org).fetch().rowsUpdated().block()
+        val reader = R2dbcMetricsReader(db)
+        val row = reader.clientBilling("2026-12").single { it.client.organizationId == org }
+        assertEquals("Reportes", row.client.name); assertNull(row.invoiceId); assertNull(row.totalMinor)
+        assertTrue(reader.clientUsage("2026-12").isEmpty())
+        assertTrue(reader.paymentContexts(listOf(UUID.randomUUID())).isEmpty())
+    }
 
     @Test
     fun `the billing profile is created and replaced`() = runTest {

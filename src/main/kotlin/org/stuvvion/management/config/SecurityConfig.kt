@@ -167,6 +167,10 @@ class SecurityConfig {
                 // Dashboard summary: any section scope opens the door; the controller returns only the sections the token may see.
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/metrics/summary")
                     .hasAnyAuthority("SCOPE_organizations:read", "SCOPE_subscriptions:read", "SCOPE_billing:read", "SCOPE_usage:read:platform")
+                // Reportes de plataforma: llevan contacto del cliente, así que exigen el permiso de su sección.
+                ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/metrics/usage").hasAuthority("SCOPE_usage:read:platform")
+                ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/metrics/billing").hasAuthority("SCOPE_billing:read")
+                ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/metrics/payment-contexts").hasAuthority("SCOPE_payments:read")
                 ex.pathMatchers(HttpMethod.GET, "/api/v1/platform/billing/**")
                     .hasAuthority("SCOPE_billing:read")
                 ex.pathMatchers("/api/v1/platform/billing/**")
