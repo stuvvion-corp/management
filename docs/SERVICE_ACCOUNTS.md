@@ -24,6 +24,9 @@ Authorization: Bearer <token de la cuenta, con scope organization-tokens:issue>
 Devuelve un token de 120 s con `org_id`, sin scopes ni rol: la app que lo recibe lo trata como un operador, no como administrador. 404 si la organización no está activa. Cada emisión queda en auditoría.
 **Este scope vale para todas las organizaciones.** Darlo solo a la app que lo necesita y rotar su secreto si hay dudas.
 
+## Catálogo de conectores de un producto
+`GET /api/v1/organizations/{id}/integrations` (scope `entitlements:read`, solo cuentas de servicio) devuelve las integraciones activas para el `appKey` de la cuenta y si el plan de la organización las incluye. El producto las muestra en su módulo Integraciones y guarda allí las credenciales. El catálogo se administra en Manager.
+
 ## STUVVION Payments
 Una sola cuenta: `stuvvion-stuvpayments`, `appKey=stuvpayments`, scopes `organization-tokens:issue entitlements:read usage:write`. Lee el límite `ai.tokens.monthly` del plan de cada organización y reporta el consumo en la métrica `ai.tokens`. El precio y los límites se definen en los planes de `stuvpayments` en Manager.
 
@@ -38,7 +41,7 @@ Todas las operaciones quedan en auditoría (sin secretos). Esquema: `serviceauth
 
 ## Alta inicial en producción
 1. Iniciar sesión como `platform-admin` (bootstrap).
-2. Crear `stuvvion-stuvgraph` (scopes `tenant:sso:validate entitlements:read usage:write`, `appKey=stuvgraph`), `stuvvion-stuvcommerce` (idem, `appKey=stuvcommerce`) y `stuvvion-alertmanager` (`incidents:ingest`).
+2. Crear `stuvvion-stuvgraph` (scopes `tenant:sso:validate entitlements:read usage:write`, `appKey=stuvgraph`), `stuvvion-stuvcommerce` (idem, `appKey=stuvcommerce`, más `organization-tokens:issue` y `payments:charge` para cobrar a través de STUVVION PAYMENTS) y `stuvvion-alertmanager` (`incidents:ingest`).
 3. Guardar cada secreto en el gestor de secretos de la app (`MANAGEMENT_CLIENT_SECRET`) y fijar `MANAGEMENT_TOKEN_URL=<management>/api/v1/oauth/token`.
 4. Rotar cada 90 días con `graceSeconds=3600`.
 Desarrollo: `ops/seed/dev-seed.sql` crea las tres cuentas con el secreto de desarrollo documentado en el propio seed (nunca usarlo fuera de local).
