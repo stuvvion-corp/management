@@ -41,7 +41,7 @@ Todas las operaciones quedan en auditoría (sin secretos). Esquema: `serviceauth
 
 ## Alta inicial en producción
 1. Iniciar sesión como `platform-admin` (bootstrap).
-2. Crear `stuvvion-stuvgraph` (scopes `tenant:sso:validate entitlements:read usage:write`, `appKey=stuvgraph`), `stuvvion-stuvcommerce` (idem, `appKey=stuvcommerce`) y `stuvvion-alertmanager` (`incidents:ingest`).
+2. Crear `stuvvion-stuvgraph` (scopes `tenant:sso:validate entitlements:read usage:write`, `appKey=stuvgraph`), `stuvvion-stuvcommerce` (idem, `appKey=stuvcommerce`, más `organization-tokens:issue` y `payments:charge` para cobrar a través de STUVVION PAYMENTS) y `stuvvion-alertmanager` (`incidents:ingest`).
 3. Guardar cada secreto en el gestor de secretos de la app (`MANAGEMENT_CLIENT_SECRET`) y fijar `MANAGEMENT_TOKEN_URL=<management>/api/v1/oauth/token`.
 4. Rotar cada 90 días con `graceSeconds=3600`.
 Desarrollo: `ops/seed/dev-seed.sql` crea las tres cuentas con el secreto de desarrollo documentado en el propio seed (nunca usarlo fuera de local).
